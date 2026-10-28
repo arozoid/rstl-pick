@@ -1,6 +1,8 @@
 use std::{
     collections::HashSet,
-    env, fs,
+    env,
+    ffi::OsStr,
+    fs,
     path::{Path, PathBuf},
 };
 
@@ -276,15 +278,42 @@ pub fn ensure_default(path: &Path) -> Result<Menu, String> {
     parse(default_toml())
 }
 
-/// Whether `tool` is present on PATH.
+/// Whether `tool` is present anywhere on PATH.
 fn on_path(tool: &str) -> bool {
+    env::var_os("PATH").is_some_and(|path| on_path_in(tool, &path))
+}
+
+/// Search every directory in `path` for an executable `tool`.
+///
+/// This is deliberately a direct scan of PATH rather than `sh -c "command -v
+/// ..."`: it checks all entries, needs no shell for each lookup, and ignores
+/// anything that is not a file with an execute bit.
+fn on_path_in(tool: &str, path: &OsStr) -> bool {
     let tool = tool.trim();
-    std::process::Command::new("sh")
-        .arg("-c")
-        .arg(format!("command -v {tool} >/dev/null 2>&1"))
-        .status()
-        .map(|s| s.success())
+    if tool.is_empty() {
+        return false;
+    }
+    // A path (absolute or relative) is used as-is, like `command -v ./tool`.
+    if tool.contains('/') {
+        return is_executable(Path::new(tool));
+    }
+    env::split_paths(path)
+        .map(|dir| dir.join(tool))
+        .any(|candidate| is_executable(&candidate))
+}
+
+#[cfg(unix)]
+fn is_executable(path: &Path) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+
+    fs::metadata(path)
+        .map(|meta| meta.is_file() && meta.permissions().mode() & 0o111 != 0)
         .unwrap_or(false)
+}
+
+#[cfg(not(unix))]
+fn is_executable(path: &Path) -> bool {
+    path.is_file()
 }
 
 #[cfg(test)]
@@ -347,5 +376,31 @@ key = "t"
 "#;
         let menu = parse(src).unwrap();
         assert_eq!(menu.entries[0].hint, "echo hi");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn finds_tools_in_every_path_entry() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = env::temp_dir().join(format!("rstl-pick-path-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+
+        let tool = dir.join("rstl-pick-test-tool");
+        fs::write(&tool, "#!/bin/sh\nexit 0\n").unwrap();
+        let mut perms = fs::metadata(&tool).unwrap().permissions();
+        perms.set_mode(0o755);
+        fs::set_permissions(&tool, perms).unwrap();
+
+        let path = env::join_paths([Path::new("/usr/bin"), dir.as_path()]).unwrap();
+        assert!(on_path_in("rstl-pick-test-tool", &path));
+        assert!(!on_path_in("rstl-pick-test-tool", OsStr::new("/usr/bin")));
+
+        // A file without an execute bit is not a command.
+        let plain = dir.join("rstl-pick-test-plain");
+        fs::write(&plain, "").unwrap();
+        assert!(!on_path_in("rstl-pick-test-plain", &path));
+
+        fs::remove_dir_all(&dir).ok();
     }
 }

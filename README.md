@@ -19,6 +19,12 @@ even the menu itself is yours to personalize.
 - when the file does not exist, rstl-pick writes the default menu there and
   uses it; a malformed file is rejected with an error
 
+programs are found by searching every directory on `PATH`. the standard
+per-user install directories -- `~/.local/bin`, `~/bin`, and `$CARGO_HOME/bin`
+(default `~/.cargo/bin`) -- are added to the front of `PATH` at startup, because
+sway hands the picker a minimal system `PATH` rather than the one a login shell
+builds. this is what lets apps installed for the current user show up and run.
+
 each `[[entries]]` block is one row. the defaults (written on first run):
 
 - `nmtui`: network

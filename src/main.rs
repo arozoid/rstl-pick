@@ -1,6 +1,7 @@
 mod app;
 mod config;
 mod events;
+mod path;
 mod ui;
 
 use std::{
@@ -24,6 +25,10 @@ use ratatui::{backend::CrosstermBackend, Terminal};
 type T = Terminal<CrosstermBackend<io::Stdout>>;
 
 fn main() -> io::Result<()> {
+    // Sway starts us with a minimal PATH, which does not include the per-user
+    // directories a login shell adds. Make locally installed commands visible
+    // before the menu decides which rows exist and which commands to run.
+    path::extend_process_path();
     ignore_signals();
     let config_arg = match config::config_arg() {
         Ok(arg) => arg,
