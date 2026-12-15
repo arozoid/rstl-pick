@@ -97,11 +97,16 @@ fn render_search(frame: &mut Frame, area: Rect, query: &str) {
     frame.render_widget(input, area);
 
     // Position the real cursor right after the typed text so it reads as the
-    // caret. An empty query leaves the cursor hidden.
+    // caret. An empty query leaves the cursor hidden. Clamp to the input's
+    // inner width so a long query can never place the cursor outside the box.
     if !query.is_empty() {
-        let cursor_x =
-            area.x + 1 /* border */ + 2 /* spacing */ + Line::from(Span::raw(query)).width() as u16;
-        frame.set_cursor_position((cursor_x, area.y + 1));
+        let inner_w = area.width.saturating_sub(4); // borders + left spacing
+        let text_w = Line::from(Span::raw(query)).width() as u16;
+        let cursor_x = area.x + 1 /* border */ + 2 /* spacing */ + text_w.min(inner_w.saturating_sub(1));
+        let cursor_y = area.y + 1;
+        if cursor_x < area.x + area.width.saturating_sub(1) && cursor_y < area.y + area.height {
+            frame.set_cursor_position((cursor_x, cursor_y));
+        }
     }
 }
 
