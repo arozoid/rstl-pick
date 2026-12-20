@@ -17,13 +17,28 @@ const PANEL_BG: Color = Color::Rgb(24, 26, 22);
 /// Page background (near-black with a green tint).
 const PAGE_BG: Color = Color::Rgb(16, 18, 15);
 
-/// Handle terminal resizing and redraw a single frame.
-pub fn draw(frame: &mut Frame, app: &mut App) {
-    let area = frame.area();
+/// The panel and its entry-list area, computed once so rendering and mouse
+/// hit-testing always agree on the same coordinates.
+struct Geometry {
+    panel: Rect,
+    inner: Rect,
+    list: Rect,
+}
 
-    // Page background.
-    frame.render_widget(Block::default().style(Style::new().bg(PAGE_BG)), area);
+/// The bordered panel widget, shared by `geometry` (for `Block::inner`) and
+/// `draw` (for rendering).
+fn panel_block() -> Block<'static> {
+    Block::bordered()
+        .border_type(BorderType::Rounded)
+        .style(Style::new().bg(PANEL_BG))
+        .border_style(Style::new().fg(ACCENT))
+        .title(" pick ")
+        .title_alignment(Alignment::Center)
+        .title_style(Style::new().fg(ACCENT).add_modifier(Modifier::BOLD))
+        .padding(Padding::uniform(1))
+}
 
+fn geometry(area: Rect, display: usize) -> Option<Geometry> {
     // A compact, centered panel sized for the configured number of visible
     // rows (`display`; extra matches scroll inside the list). Centering uses
     // explicit rect math ((avail - panel)/2 each side), which is exact and
@@ -33,28 +48,19 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
     // search box (3) + notice (1) + margins (2) + block border (2) + block
     // padding (2); without the border rows the list area comes out two rows
     // short of `display` and the last entries are scrolled out of view.
-    let panel_h = (app.display as u16 + 10).min(area.height.saturating_sub(2));
+    let panel_h = (display as u16 + 10).min(area.height.saturating_sub(2));
+    if panel_w < 30 || panel_h < 9 {
+        return None;
+    }
     let page_x = (area.width - panel_w) / 2;
     let page_y = (area.height - panel_h) / 2;
     let panel = Rect::new(page_x, page_y, panel_w, panel_h);
     if panel.width < 30 || panel.height < 9 {
-        render_too_small(frame, area);
-        return;
+        return None;
     }
 
     let panel = panel.inner(Margin::new(1, 1));
-
-    let block = Block::bordered()
-        .border_type(BorderType::Rounded)
-        .style(Style::new().bg(PANEL_BG))
-        .border_style(Style::new().fg(ACCENT))
-        .title(" pick ")
-        .title_alignment(Alignment::Center)
-        .title_style(Style::new().fg(ACCENT).add_modifier(Modifier::BOLD))
-        .padding(Padding::uniform(1));
-    let inner = block.inner(panel);
-    frame.render_widget(block, panel);
-
+    let inner = panel_block().inner(panel);
     let layout = Layout::default()
         .direction(Direction::Vertical)
         .constraints([
@@ -64,9 +70,45 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
         ])
         .split(inner);
 
+    Some(Geometry {
+        panel,
+        inner,
+        list: layout[2],
+    })
+}
+
+/// Screen area of the entry list, for translating mouse/touch clicks into a
+/// row index. `None` when the terminal is too small for the panel.
+pub fn list_rect(area: Rect, display: usize) -> Option<Rect> {
+    geometry(area, display).map(|g| g.list)
+}
+
+/// Handle terminal resizing and redraw a single frame.
+pub fn draw(frame: &mut Frame, app: &mut App) {
+    let area = frame.area();
+
+    // Page background.
+    frame.render_widget(Block::default().style(Style::new().bg(PAGE_BG)), area);
+
+    let Some(g) = geometry(area, app.display) else {
+        render_too_small(frame, area);
+        return;
+    };
+
+    frame.render_widget(panel_block(), g.panel);
+
+    let layout = Layout::default()
+        .direction(Direction::Vertical)
+        .constraints([
+            Constraint::Length(3), // search box
+            Constraint::Length(1), // notice / spacer
+            Constraint::Min(1),    // list
+        ])
+        .split(g.inner);
+
     render_search(frame, layout[0], &app.query);
     render_notice(frame, layout[1], app.notice.as_deref());
-    render_list(frame, layout[2], app);
+    render_list(frame, g.list, app);
 
     render_footer(frame, area);
 }
@@ -172,9 +214,9 @@ fn render_footer(frame: &mut Frame, area: Rect) {
         Line::from(vec![
             Span::styled("keys", Style::new().fg(ACCENT)),
             Span::raw(" launch   "),
-            Span::styled("↑↓", Style::new().fg(ACCENT)),
+            Span::styled("↑↓/wheel", Style::new().fg(ACCENT)),
             Span::raw(" move   "),
-            Span::styled("enter", Style::new().fg(ACCENT)),
+            Span::styled("enter/click", Style::new().fg(ACCENT)),
             Span::raw(" run   "),
             Span::styled("q", Style::new().fg(ACCENT)),
             Span::raw(" quit"),
@@ -332,6 +374,31 @@ mod tests {
         // ... and e04 is the third drawn row: the missing e03 left no row.
         let labels = drawn_labels(&after);
         assert_eq!(labels[2], "e04");
+    }
+
+    #[test]
+    fn list_rect_matches_the_rows_that_are_drawn() {
+        // Mouse hit-testing uses list_rect; it must point at the same rows the
+        // list widget painted, or a click launches the neighbouring entry.
+        let entries = (1..=5).map(|i| entry(&format!("e{i:02}"), true)).collect();
+        let mut app = App::new(entries, 9);
+        let (w, h) = (60, 24);
+        let rows = render(&mut app, w, h);
+        let labels = drawn_labels(&rows);
+        let list = list_rect(Rect::new(0, 0, w, h), app.display).expect("panel fits");
+
+        let first = first_label_row(&rows, &labels) as u16;
+        assert_eq!(
+            list.y, first,
+            "list starts at row {first}, hit-testing at {}",
+            list.y
+        );
+        // A click two rows below the top must select the third entry.
+        assert!(app.select_window_row(2));
+        assert_eq!(app.current_selection().unwrap().label, "e03");
+        // A click on the first row selects the first entry.
+        assert!(app.select_window_row(0));
+        assert_eq!(app.current_selection().unwrap().label, "e01");
     }
 
     #[test]

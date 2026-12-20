@@ -92,6 +92,20 @@ impl App {
         Some(self.entries[i].clone())
     }
 
+    /// Highlight the `row`-th visible row (0-based within [`App::window`]), so
+    /// a mouse click or touch tap on that row can be treated as a selection.
+    /// Returns false when the click landed below the last visible entry.
+    pub fn select_window_row(&mut self, row: usize) -> bool {
+        let matched = self.matched().len();
+        let start = self.offset.min(matched);
+        let visible = matched.saturating_sub(start).min(self.display);
+        if row >= visible {
+            return false;
+        }
+        self.selected = Some(start + row);
+        true
+    }
+
     /// The installed row bound to `key`, if any.
     pub fn entry_by_key(&self, key: char) -> Option<MenuEntry> {
         self.entries

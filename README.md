@@ -3,11 +3,12 @@
 compact fuzzy-search TUI picker for launching terminal apps of the
 [`rstl.sway`](https://github.com/arozoid/rstl.sway) rice.
 
-type to filter, arrows / `j`/`k` to move, `enter` to run. the chosen app
-launches in-place and the picker returns when it exits. pressing the letter
-shown next to an entry (e.g. `n` for network, `e` for calculator) launches
-that entry directly. entries whose program is not installed on the system are
-hidden from the list, and their key does nothing.
+type to filter, arrows / `j`/`k` (or the mouse wheel) to move, `enter` to run.
+clicking or tapping a row launches it directly. the chosen app launches
+in-place and the picker returns when it exits. pressing the letter shown next
+to an entry (e.g. `n` for network, `e` for calculator) launches that entry
+directly. entries whose program is not installed on the system are hidden from
+the list, and their key does nothing.
 
 ## configuration
 

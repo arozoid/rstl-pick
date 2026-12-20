@@ -235,7 +235,10 @@ fn run(terminal: &mut T, menu: Menu) -> io::Result<()> {
     while !app.quit {
         terminal.draw(|frame| ui::draw(frame, &mut app))?;
 
-        match events::next_event(&shortcuts)? {
+        // Hit-test against the exact list area from the frame just drawn, so
+        // clicks/taps land on the same row the user sees.
+        let list = ui::list_rect(terminal.size()?.into(), app.display);
+        match events::next_event(&shortcuts, list)? {
             AppEvent::Quit => app.quit = true,
             AppEvent::NavigatePrev => {
                 app.clear_notice();
@@ -256,6 +259,12 @@ fn run(terminal: &mut T, menu: Menu) -> io::Result<()> {
             AppEvent::Select => {
                 app.clear_notice();
                 handle_selection(terminal, &mut app)?
+            }
+            AppEvent::ClickRow(row) => {
+                app.clear_notice();
+                if app.select_window_row(row) {
+                    handle_selection(terminal, &mut app)?;
+                }
             }
             AppEvent::Shortcut(key) => {
                 app.clear_notice();
