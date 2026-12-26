@@ -3,9 +3,10 @@
 compact fuzzy-search picker for launching terminal apps of the
 [`rstl.sway`](https://github.com/arozoid/rstl.sway) rice.
 
-type to filter, use arrow keys to move, and press `enter` to run. the picker
-is rendered by [`ratl`](https://github.com/arozoid/ratl), so it uses ratl's
-normal keyboard/mouse behavior. entries whose program is not installed on the
+type in the separate search box to filter the entry list, use arrow keys to
+move through matches, and press `enter` to run. the picker is rendered by
+[`ratl`](https://github.com/arozoid/ratl) >= 1.3.3 (with fallbacks for older
+releases), so it uses ratl's normal keyboard/mouse behavior. entries whose program is not installed on the
 system are hidden from the list.
 
 ## configuration

@@ -4,7 +4,6 @@ mod path;
 use std::io::{self, Read, Write};
 use std::process::{Command, Stdio};
 
-
 fn main() -> io::Result<()> {
     path::extend_process_path();
     let config_arg = match config::config_arg() {
@@ -54,10 +53,52 @@ fn main() -> io::Result<()> {
             })
         })
         .collect();
-    let dialog = serde_json::json!({
+    let dialog = build_dialog(options);
+
+    let (status, out) = run_ratl_with_fallback(&dialog)?;
+    if !status.success() {
+        if !out.trim().is_empty() {
+            eprintln!("{out}");
+        }
+        return Ok(());
+    }
+    let v: serde_json::Value = match serde_json::from_str(out.trim()) {
+        Ok(v) => v,
+        Err(_) => return Ok(()),
+    };
+    if v.get("action").and_then(|x| x.as_str()) != Some("submit") {
+        return Ok(());
+    }
+    let idx = v
+        .get("values")
+        .and_then(|x| x.get("pick"))
+        .and_then(|x| x.as_str())
+        .and_then(|x| x.parse::<usize>().ok());
+    let Some(idx) = idx else {
+        return Ok(());
+    };
+    let Some(entry) = entries.get(idx) else {
+        return Ok(());
+    };
+
+    if entry.clip_stdout {
+        if let Some(captured) = run_capture(&entry.command)? {
+            match set_clipboard(&captured) {
+                Ok(true) => eprintln!("selection copied to clipboard"),
+                _ => eprintln!("no clipboard tool found (wl-copy/xclip/xsel)"),
+            }
+        }
+    } else {
+        let _ = Command::new("sh").arg("-c").arg(&entry.command).status();
+    }
+    Ok(())
+}
+
+fn build_dialog(options: Vec<serde_json::Value>) -> serde_json::Value {
+    serde_json::json!({
         "title": " pick ",
-        "width": 52,
-        "min_width": 38,
+        "width": 48,
+        "min_width": 36,
         "max_width": 70,
         "padding": 1,
         "gap": 0,
@@ -87,45 +128,67 @@ fn main() -> io::Result<()> {
             "scroll_down": "▼"
         },
         "children": [
-            {"type":"box","id":"picker","search":"contains","padding":0,"gap":0,"children":[
-                {"type":"radio","id":"pick","selected":0,"options":options,"style":{"fg":"#96a58a"}}
-            ]},
+            {"type":"box","title":" search ","border":"rounded","padding":0,"gap":0,
+             "style":{"fg":"#6aa84f","bg":"#181a16"},
+             "children":[
+                {"type":"text","id":"query","filter":"pick","filter_mode":"contains",
+                 "placeholder":"type to filter","style":{"fg":"#d7dfd0","bg":"#181a16"}}
+             ]},
+            {"type":"box","id":"list","padding":0,"gap":0,
+             "style":{"fg":"#96a58a","bg":"#181a16"},
+             "children":[
+                {"type":"radio","id":"pick","selected":0,"activation":"immediate",
+                 "options":options,"style":{"fg":"#96a58a","bg":"#181a16"}}
+             ]},
             {"type":"label","text":"↑↓ move   enter run   esc quit","style":{"fg":"#8c9484"}}
         ],
         "buttons": []
-    });
+    })
+}
 
-    let (status, out) = run_ratl(&dialog)?;
-    if !status.success() {
-        if !out.trim().is_empty() { eprintln!("{out}"); }
-        return Ok(());
+/// Older ratl releases do not understand `text.filter` (1.3.0) or `search`
+/// (1.2.0); degrade to the closest supported filtering mode before giving up.
+fn run_ratl_with_fallback(
+    dialog: &serde_json::Value,
+) -> io::Result<(std::process::ExitStatus, String)> {
+    let (status, out) = run_ratl(dialog)?;
+    if status.success() || !out.contains("unknown field") {
+        return Ok((status, out));
     }
-    let v: serde_json::Value = match serde_json::from_str(out.trim()) {
-        Ok(v) => v,
-        Err(_) => return Ok(()),
-    };
-    if v.get("action").and_then(|x| x.as_str()) != Some("submit") {
-        return Ok(());
-    }
-    let idx = v
-        .get("values")
-        .and_then(|x| x.get("pick"))
-        .and_then(|x| x.as_str())
-        .and_then(|x| x.parse::<usize>().ok());
-    let Some(idx) = idx else { return Ok(()); };
-    let Some(entry) = entries.get(idx) else { return Ok(()); };
-
-    if entry.clip_stdout {
-        if let Some(captured) = run_capture(&entry.command)? {
-            match set_clipboard(&captured) {
-                Ok(true) => eprintln!("selection copied to clipboard"),
-                _ => eprintln!("no clipboard tool found (wl-copy/xclip/xsel)"),
+    for searchable in [true, false] {
+        let mut fallback = dialog.clone();
+        let Some(children) = fallback
+            .get_mut("children")
+            .and_then(|value| value.as_array_mut())
+        else {
+            break;
+        };
+        for child in children.iter_mut() {
+            let id = child.get("id").and_then(|value| value.as_str());
+            if id == Some("list") && searchable {
+                child["search"] = serde_json::json!("contains");
+            }
+            let Some(inputs) = child
+                .get_mut("children")
+                .and_then(|value| value.as_array_mut())
+            else {
+                continue;
+            };
+            for input in inputs {
+                if input.get("id").and_then(|value| value.as_str()) == Some("query") {
+                    if let Some(object) = input.as_object_mut() {
+                        object.remove("filter");
+                        object.remove("filter_mode");
+                    }
+                }
             }
         }
-    } else {
-        let _ = Command::new("sh").arg("-c").arg(&entry.command).status();
+        let (status, out) = run_ratl(&fallback)?;
+        if status.success() || !out.contains("unknown field") {
+            return Ok((status, out));
+        }
     }
-    Ok(())
+    Ok((status, out))
 }
 
 fn run_capture(command: &str) -> io::Result<Option<String>> {
@@ -142,7 +205,11 @@ fn run_capture(command: &str) -> io::Result<Option<String>> {
     }
     let _ = child.wait();
     let captured = out.trim();
-    if captured.is_empty() { Ok(None) } else { Ok(Some(captured.to_string())) }
+    if captured.is_empty() {
+        Ok(None)
+    } else {
+        Ok(Some(captured.to_string()))
+    }
 }
 
 fn run_ratl(dialog: &serde_json::Value) -> io::Result<(std::process::ExitStatus, String)> {
@@ -165,7 +232,11 @@ fn run_ratl(dialog: &serde_json::Value) -> io::Result<(std::process::ExitStatus,
         stderr.read_to_string(&mut err)?;
     }
     let status = child.wait()?;
-    if out.trim().is_empty() { out = err; } else if !err.trim().is_empty() { out.push_str(&err); }
+    if out.trim().is_empty() {
+        out = err;
+    } else if !err.trim().is_empty() {
+        out.push_str(&err);
+    }
     Ok((status, out))
 }
 

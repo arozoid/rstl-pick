@@ -1,6 +1,6 @@
 [package]
 name = "rstl-pick"
-version = "2.4.0"
+version = "2.5.0"
 edition = "2021"
 description = "Compact fuzzy search TUI app picker for the rstl.sway desktop"
 license = "MIT"
