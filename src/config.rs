@@ -61,7 +61,8 @@ struct EntryToml {
 /// A parsed menu: the entries plus the picker's presentation settings.
 pub struct Menu {
     pub entries: Vec<MenuEntry>,
-    /// How many rows the picker shows at once before the list scrolls.
+    /// Kept for config compatibility (ratl renders the picker).
+    #[allow(dead_code)]
     pub display: usize,
 }
 
