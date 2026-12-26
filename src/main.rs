@@ -134,7 +134,7 @@ fn build_dialog(options: Vec<serde_json::Value>) -> serde_json::Value {
                 {"type":"text","id":"query","filter":"pick","filter_mode":"contains",
                  "placeholder":"type to filter","style":{"fg":"#d7dfd0","bg":"#181a16"}}
              ]},
-            {"type":"box","id":"list","padding":0,"gap":0,
+            {"type":"box","id":"list","border":"none","padding":0,"gap":0,
              "style":{"fg":"#96a58a","bg":"#181a16"},
              "children":[
                 {"type":"radio","id":"pick","selected":0,"activation":"immediate",

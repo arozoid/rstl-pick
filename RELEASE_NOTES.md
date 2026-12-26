@@ -1,5 +1,14 @@
 # Releases
 
+`$ rstl-pick v2.5.1`
+
+this release removes the extra border around the entry list.
+
+fixes:
+- the entry list has no surrounding border, matching the older picker layout
+
+https://github.com/arozoid/rstl-pick/compare/v2.5.0...v2.5.1
+
 `$ rstl-pick v2.5.0`
 
 this release brings back the separate search box and entry list layout.
