@@ -49,41 +49,53 @@ fn main() -> io::Result<()> {
         .enumerate()
         .map(|(i, e)| {
             serde_json::json!({
-                "label": format!("{}  [{}]  {}", e.label, e.key, e.hint),
+                "label": format!(" {}  {}   {}", e.key, e.label, e.hint),
                 "value": i.to_string()
             })
         })
         .collect();
-    let mut dialog = serde_json::json!({
-        "title": "pick",
-        "width": "72%",
-        "min_width": 48,
-        "max_width": 110,
+    let dialog = serde_json::json!({
+        "title": " pick ",
+        "width": 52,
+        "min_width": 38,
+        "max_width": 70,
         "padding": 1,
         "gap": 0,
-        "buttons_align": "right",
+        "buttons_align": "center",
         "enter_submits": true,
-        "initial_focus": "pick",
+        "theme": {
+            "background": "#10120f",
+            "foreground": "#96a58a",
+            "label": "#96a58a",
+            "muted": "#8c9484",
+            "border": "#6aa84f",
+            "title": "#6aa84f",
+            "accent": "#6aa84f",
+            "focus_foreground": "#10120f",
+            "focus_background": "#6aa84f",
+            "input_foreground": "#d7dfd0",
+            "input_background": "#181a16",
+            "danger": "#d97777",
+            "error": "#d97777"
+        },
+        "symbols": {
+            "radio_selected": "▶",
+            "radio_unselected": " ",
+            "select_selected": "▶",
+            "select_unselected": " ",
+            "scroll_up": "▲",
+            "scroll_down": "▼"
+        },
         "children": [
-            {"type":"label","text":"type to filter, arrows to move, enter to run","style":{"dim":true}},
-            {"type":"select","id":"pick","label":"apps","search":"contains","selected":0,"options":options}
+            {"type":"box","id":"picker","search":"contains","padding":0,"gap":0,"children":[
+                {"type":"radio","id":"pick","selected":0,"options":options,"style":{"fg":"#96a58a"}}
+            ]},
+            {"type":"label","text":"↑↓ move   enter run   esc quit","style":{"fg":"#8c9484"}}
         ],
-        "buttons": [
-            {"label":"Quit","action":"cancel"},
-            {"label":"Run","id":"ok","action":"submit","kind":"primary"}
-        ]
+        "buttons": []
     });
 
     let (status, out) = run_ratl(&dialog)?;
-    let (status, out) = if !status.success() && out.contains("unknown field `search`") {
-        // Compatibility with ratl < 1.2.0
-        if let Some(sel) = dialog.get_mut("children").and_then(|c| c.as_array_mut()).and_then(|a| a.get_mut(1)).and_then(|v| v.as_object_mut()) {
-            sel.remove("search");
-        }
-        run_ratl(&dialog)?
-    } else {
-        (status, out)
-    };
     if !status.success() {
         if !out.trim().is_empty() { eprintln!("{out}"); }
         return Ok(());
