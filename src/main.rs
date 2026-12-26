@@ -54,7 +54,7 @@ fn main() -> io::Result<()> {
             })
         })
         .collect();
-    let dialog = serde_json::json!({
+    let mut dialog = serde_json::json!({
         "title": "pick",
         "width": "72%",
         "min_width": 48,
@@ -74,22 +74,18 @@ fn main() -> io::Result<()> {
         ]
     });
 
-    let mut child = Command::new("ratl")
-        .arg("--json")
-        .arg("-")
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::inherit())
-        .spawn()?;
-    if let Some(mut stdin) = child.stdin.take() {
-        stdin.write_all(dialog.to_string().as_bytes())?;
-    }
-    let mut out = String::new();
-    if let Some(mut stdout) = child.stdout.take() {
-        stdout.read_to_string(&mut out)?;
-    }
-    let status = child.wait()?;
+    let (status, out) = run_ratl(&dialog)?;
+    let (status, out) = if !status.success() && out.contains("unknown field `search`") {
+        // Compatibility with ratl < 1.2.0
+        if let Some(sel) = dialog.get_mut("children").and_then(|c| c.as_array_mut()).and_then(|a| a.get_mut(1)).and_then(|v| v.as_object_mut()) {
+            sel.remove("search");
+        }
+        run_ratl(&dialog)?
+    } else {
+        (status, out)
+    };
     if !status.success() {
+        if !out.trim().is_empty() { eprintln!("{out}"); }
         return Ok(());
     }
     let v: serde_json::Value = match serde_json::from_str(out.trim()) {
@@ -135,6 +131,30 @@ fn run_capture(command: &str) -> io::Result<Option<String>> {
     let _ = child.wait();
     let captured = out.trim();
     if captured.is_empty() { Ok(None) } else { Ok(Some(captured.to_string())) }
+}
+
+fn run_ratl(dialog: &serde_json::Value) -> io::Result<(std::process::ExitStatus, String)> {
+    let mut child = Command::new("ratl")
+        .arg("--json")
+        .arg("-")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()?;
+    if let Some(mut stdin) = child.stdin.take() {
+        stdin.write_all(dialog.to_string().as_bytes())?;
+    }
+    let mut out = String::new();
+    if let Some(mut stdout) = child.stdout.take() {
+        stdout.read_to_string(&mut out)?;
+    }
+    let mut err = String::new();
+    if let Some(mut stderr) = child.stderr.take() {
+        stderr.read_to_string(&mut err)?;
+    }
+    let status = child.wait()?;
+    if out.trim().is_empty() { out = err; } else if !err.trim().is_empty() { out.push_str(&err); }
+    Ok((status, out))
 }
 
 fn set_clipboard(text: &str) -> io::Result<bool> {
