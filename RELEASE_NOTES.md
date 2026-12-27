@@ -1,5 +1,21 @@
 # Releases
 
+`$ rstl-pick v2.6.0`
+
+this release restores the pre-ratl picker feel: plain search box, focused input, highlighted list, spacing above the hints, and config-key shortcuts.
+
+features:
+- pressing an entry's configured key launches it immediately instead of typing into the search box (`while-typing` hotkeys in `ratl` >= 1.4.0)
+- `j`/`k` move between list entries, and `tab`/`shift+tab` keep focus on the search input
+- `q` quits the picker, alongside `esc`
+
+fixes:
+- the search input stays focused with its plain border and no focus highlight, while the selected entry gets the highlight and arrow marker in the list
+- a blank row separates the entry list from the footer hints
+- cancelling the picker exits quietly instead of printing the dialog JSON
+
+https://github.com/arozoid/rstl-pick/compare/v2.5.1...v2.6.0
+
 `$ rstl-pick v2.5.1`
 
 this release removes the extra border around the entry list.

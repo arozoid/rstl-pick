@@ -53,19 +53,26 @@ fn main() -> io::Result<()> {
             })
         })
         .collect();
-    let dialog = build_dialog(options);
+    let hotkeys = build_hotkeys(&entries);
+    let dialog = build_dialog(options, hotkeys);
 
     let (status, out) = run_ratl_with_fallback(&dialog)?;
+    let parsed = serde_json::from_str::<serde_json::Value>(out.trim()).ok();
     if !status.success() {
-        if !out.trim().is_empty() {
+        if parsed.is_none() && !out.trim().is_empty() {
             eprintln!("{out}");
         }
         return Ok(());
     }
-    let v: serde_json::Value = match serde_json::from_str(out.trim()) {
-        Ok(v) => v,
-        Err(_) => return Ok(()),
+    let Some(v) = parsed else {
+        return Ok(());
     };
+    if let Some(hotkey) = v.get("hotkey").and_then(|x| x.as_str()) {
+        if let Some(entry) = entries.iter().find(|entry| entry.key.to_string() == hotkey) {
+            launch_entry(entry)?;
+            return Ok(());
+        }
+    }
     if v.get("action").and_then(|x| x.as_str()) != Some("submit") {
         return Ok(());
     }
@@ -80,7 +87,11 @@ fn main() -> io::Result<()> {
     let Some(entry) = entries.get(idx) else {
         return Ok(());
     };
+    launch_entry(entry)?;
+    Ok(())
+}
 
+fn launch_entry(entry: &config::MenuEntry) -> io::Result<()> {
     if entry.clip_stdout {
         if let Some(captured) = run_capture(&entry.command)? {
             match set_clipboard(&captured) {
@@ -94,7 +105,56 @@ fn main() -> io::Result<()> {
     Ok(())
 }
 
-fn build_dialog(options: Vec<serde_json::Value>) -> serde_json::Value {
+/// Every configured entry key is a shortcut that exits ratl and reports the
+/// hotkey, just like the original picker's key-launch behavior. `q` quits.
+fn build_hotkeys(entries: &[config::MenuEntry]) -> Vec<serde_json::Value> {
+    let mut hotkeys: Vec<serde_json::Value> = entries
+        .iter()
+        .map(|e| {
+            serde_json::json!({
+                "key": e.key.to_string(),
+                "action": "return",
+                "while_typing": true
+            })
+        })
+        .collect();
+    hotkeys.extend([
+        serde_json::json!({
+            "key": "q",
+            "action": "cancel",
+            "while_typing": true
+        }),
+        serde_json::json!({
+            "key": "j",
+            "action": "choice-next",
+            "id": "pick",
+            "while_typing": true
+        }),
+        serde_json::json!({
+            "key": "k",
+            "action": "choice-previous",
+            "id": "pick",
+            "while_typing": true
+        }),
+        // Keep the search input focused even if Tab/Shift+Tab is pressed.
+        serde_json::json!({
+            "key": "tab",
+            "action": "focus",
+            "id": "query"
+        }),
+        serde_json::json!({
+            "key": "shift+tab",
+            "action": "focus",
+            "id": "query"
+        }),
+    ]);
+    hotkeys
+}
+
+fn build_dialog(
+    options: Vec<serde_json::Value>,
+    hotkeys: Vec<serde_json::Value>,
+) -> serde_json::Value {
     serde_json::json!({
         "title": " pick ",
         "width": 48,
@@ -103,6 +163,7 @@ fn build_dialog(options: Vec<serde_json::Value>) -> serde_json::Value {
         "padding": 1,
         "gap": 0,
         "buttons_align": "center",
+        "initial_focus": "query",
         "enter_submits": true,
         "theme": {
             "background": "#10120f",
@@ -127,8 +188,9 @@ fn build_dialog(options: Vec<serde_json::Value>) -> serde_json::Value {
             "scroll_up": "▲",
             "scroll_down": "▼"
         },
+        "hotkeys": hotkeys,
         "children": [
-            {"type":"box","title":" search ","border":"rounded","padding":0,"gap":0,
+            {"type":"box","title":" search ","border":"plain","padding":0,"gap":0,
              "style":{"fg":"#6aa84f","bg":"#181a16"},
              "children":[
                 {"type":"text","id":"query","filter":"pick","filter_mode":"contains",
@@ -138,57 +200,113 @@ fn build_dialog(options: Vec<serde_json::Value>) -> serde_json::Value {
              "style":{"fg":"#96a58a","bg":"#181a16"},
              "children":[
                 {"type":"radio","id":"pick","selected":0,"activation":"immediate",
+                 "start_unselected":false,
                  "options":options,"style":{"fg":"#96a58a","bg":"#181a16"}}
              ]},
-            {"type":"label","text":"↑↓ move   enter run   esc quit","style":{"fg":"#8c9484"}}
+            {"type":"spacer","height":1},
+            {"type":"label","text":"↑↓/j/k move   enter run   q/esc quit","style":{"fg":"#8c9484"}}
         ],
         "buttons": []
     })
 }
 
-/// Older ratl releases do not understand `text.filter` (1.3.0) or `search`
-/// (1.2.0); degrade to the closest supported filtering mode before giving up.
+/// Older ratl releases do not understand `text.filter` (1.3.0), `search`
+/// (1.2.0), or `while_typing`/choice hotkey actions (1.4.0); strip or degrade
+/// unsupported fields until the dialog is accepted.
 fn run_ratl_with_fallback(
     dialog: &serde_json::Value,
 ) -> io::Result<(std::process::ExitStatus, String)> {
-    let (status, out) = run_ratl(dialog)?;
-    if status.success() || !out.contains("unknown field") {
+    let mut current = dialog.clone();
+    let mut filter_fallback = false;
+    let mut search_fallback = false;
+    loop {
+        let (status, out) = run_ratl(&current)?;
+        let outcome_json = serde_json::from_str::<serde_json::Value>(out.trim()).is_ok();
+        if status.success() || outcome_json {
+            return Ok((status, out));
+        }
+        if out.contains("while_typing") && strip_hotkey_while_typing(&mut current) {
+            continue;
+        }
+        if (out.contains("hotkeys") || out.contains("hotkey")) && remove_hotkeys(&mut current) {
+            continue;
+        }
+        if (out.contains("filter") || out.contains("filter_mode")) && !filter_fallback {
+            filter_fallback = true;
+            if remove_filter_and_enable_list_search(&mut current) {
+                continue;
+            }
+        }
+        if out.contains("search") && !search_fallback {
+            search_fallback = true;
+            if remove_list_search(&mut current) {
+                continue;
+            }
+        }
         return Ok((status, out));
     }
-    for searchable in [true, false] {
-        let mut fallback = dialog.clone();
-        let Some(children) = fallback
-            .get_mut("children")
-            .and_then(|value| value.as_array_mut())
-        else {
-            break;
-        };
-        for child in children.iter_mut() {
-            let id = child.get("id").and_then(|value| value.as_str());
-            if id == Some("list") && searchable {
-                child["search"] = serde_json::json!("contains");
-            }
-            let Some(inputs) = child
-                .get_mut("children")
-                .and_then(|value| value.as_array_mut())
-            else {
-                continue;
-            };
-            for input in inputs {
-                if input.get("id").and_then(|value| value.as_str()) == Some("query") {
-                    if let Some(object) = input.as_object_mut() {
-                        object.remove("filter");
-                        object.remove("filter_mode");
-                    }
+}
+
+fn strip_hotkey_while_typing(dialog: &mut serde_json::Value) -> bool {
+    let Some(hotkeys) = dialog.get_mut("hotkeys").and_then(|v| v.as_array_mut()) else {
+        return false;
+    };
+    let mut changed = false;
+    for hotkey in hotkeys {
+        if let Some(object) = hotkey.as_object_mut() {
+            changed |= object.remove("while_typing").is_some();
+        }
+    }
+    changed
+}
+
+fn remove_hotkeys(dialog: &mut serde_json::Value) -> bool {
+    dialog
+        .as_object_mut()
+        .is_some_and(|object| object.remove("hotkeys").is_some())
+}
+
+fn remove_filter_and_enable_list_search(dialog: &mut serde_json::Value) -> bool {
+    let Some(children) = dialog.get_mut("children").and_then(|v| v.as_array_mut()) else {
+        return false;
+    };
+    let mut changed = false;
+    for child in children {
+        if child.get("id").and_then(|v| v.as_str()) == Some("list") {
+            if let Some(object) = child.as_object_mut() {
+                if !object.contains_key("search") {
+                    object.insert("search".into(), serde_json::json!("contains"));
+                    changed = true;
                 }
             }
         }
-        let (status, out) = run_ratl(&fallback)?;
-        if status.success() || !out.contains("unknown field") {
-            return Ok((status, out));
+        let Some(inputs) = child.get_mut("children").and_then(|v| v.as_array_mut()) else {
+            continue;
+        };
+        for input in inputs {
+            if input.get("id").and_then(|v| v.as_str()) == Some("query") {
+                if let Some(object) = input.as_object_mut() {
+                    changed |= object.remove("filter").is_some();
+                    changed |= object.remove("filter_mode").is_some();
+                }
+            }
         }
     }
-    Ok((status, out))
+    changed
+}
+
+fn remove_list_search(dialog: &mut serde_json::Value) -> bool {
+    let Some(children) = dialog.get_mut("children").and_then(|v| v.as_array_mut()) else {
+        return false;
+    };
+    for child in children {
+        if child.get("id").and_then(|v| v.as_str()) == Some("list") {
+            if let Some(object) = child.as_object_mut() {
+                return object.remove("search").is_some();
+            }
+        }
+    }
+    false
 }
 
 fn run_capture(command: &str) -> io::Result<Option<String>> {
@@ -266,4 +384,67 @@ fn set_clipboard(text: &str) -> io::Result<bool> {
         }
     }
     Ok(false)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn test_entry(key: char) -> config::MenuEntry {
+        config::MenuEntry {
+            label: "rstl-tune".into(),
+            key,
+            command: "true".into(),
+            hint: "settings".into(),
+            clip_stdout: false,
+            needs: None,
+        }
+    }
+
+    #[test]
+    fn dialog_configures_entry_hotkeys_and_hint_margin() {
+        let hotkeys = build_hotkeys(&[test_entry('r')]);
+        let dialog = build_dialog(
+            vec![serde_json::json!({"label": " r  rstl-tune   settings", "value": "0"})],
+            hotkeys,
+        );
+        assert_eq!(dialog["hotkeys"][0]["key"], "r");
+        assert_eq!(dialog["hotkeys"][0]["action"], "return");
+        assert_eq!(dialog["hotkeys"][0]["while_typing"], true);
+        assert_eq!(dialog["hotkeys"][1]["key"], "q");
+        assert_eq!(dialog["hotkeys"][1]["action"], "cancel");
+        assert_eq!(dialog["hotkeys"][1]["while_typing"], true);
+        assert_eq!(dialog["hotkeys"][2]["key"], "j");
+        assert_eq!(dialog["hotkeys"][2]["action"], "choice-next");
+        assert_eq!(dialog["hotkeys"][2]["id"], "pick");
+        assert_eq!(dialog["hotkeys"][3]["key"], "k");
+        assert_eq!(dialog["hotkeys"][3]["action"], "choice-previous");
+        assert_eq!(dialog["hotkeys"][4]["key"], "tab");
+        assert_eq!(dialog["hotkeys"][4]["action"], "focus");
+        assert_eq!(dialog["hotkeys"][5]["key"], "shift+tab");
+        assert_eq!(dialog["initial_focus"], "query");
+        let children = dialog["children"].as_array().unwrap();
+        assert_eq!(children[0]["border"], "plain");
+        assert_eq!(children[1]["children"][0]["start_unselected"], false);
+        assert!(children
+            .iter()
+            .any(|child| child["type"] == "spacer" && child["height"] == 1));
+    }
+
+    #[test]
+    fn fallback_strips_new_fields_for_older_ratl() {
+        let mut dialog = build_dialog(
+            vec![serde_json::json!({"label": " r  rstl-tune   settings", "value": "0"})],
+            vec![serde_json::json!({"key": "r", "action": "return", "while_typing": true})],
+        );
+        assert!(strip_hotkey_while_typing(&mut dialog));
+        assert!(dialog["hotkeys"][0].get("while_typing").is_none());
+        assert!(remove_hotkeys(&mut dialog));
+        assert!(dialog.get("hotkeys").is_none());
+        assert!(remove_filter_and_enable_list_search(&mut dialog));
+        assert_eq!(dialog["children"][1]["search"], "contains");
+        assert!(dialog["children"][0]["children"][0].get("filter").is_none());
+        assert!(remove_list_search(&mut dialog));
+        assert!(dialog["children"][1].get("search").is_none());
+    }
 }
