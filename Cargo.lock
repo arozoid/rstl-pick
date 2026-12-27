@@ -56,7 +56,7 @@ dependencies = [
 
 [[package]]
 name = "rstl-pick"
-version = "2.7.3"
+version = "2.7.4"
 dependencies = [
  "serde",
  "serde_json",

@@ -1,5 +1,14 @@
 # Releases
 
+`$ rstl-pick v2.7.4`
+
+this release returns to the picker after a launched entry exits instead of quitting the picker.
+
+fixes:
+- quitting a launched entry (such as `rparted`) returns to `rstl-pick` with that entry still selected; only `q`, `esc`, or cancelling exits the picker
+
+https://github.com/arozoid/rstl-pick/compare/v2.7.3...v2.7.4
+
 `$ rstl-pick v2.7.3`
 
 this release adds aligned list columns, `<color>` markup styling, configurable themes, and `rparted` in the default config.

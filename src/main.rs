@@ -47,41 +47,67 @@ fn main() -> io::Result<()> {
 
     let options = build_options(&entries, &theme, ratl_supports_markup());
     let hotkeys = build_hotkeys(&entries);
-    let dialog = build_dialog(options, hotkeys, border, &theme);
+    let mut dialog = build_dialog(options, hotkeys, border, &theme);
 
-    let (status, out) = run_ratl_with_fallback(&dialog)?;
-    let parsed = serde_json::from_str::<serde_json::Value>(out.trim()).ok();
-    if !status.success() {
-        if parsed.is_none() && !out.trim().is_empty() {
-            eprintln!("{out}");
-        }
-        return Ok(());
-    }
-    let Some(v) = parsed else {
-        return Ok(());
-    };
-    if let Some(hotkey) = v.get("hotkey").and_then(|x| x.as_str()) {
-        if let Some(entry) = entries.iter().find(|entry| entry.key.to_string() == hotkey) {
-            launch_entry(entry)?;
+    loop {
+        let (status, out) = run_ratl_with_fallback(&dialog)?;
+        let parsed = serde_json::from_str::<serde_json::Value>(out.trim()).ok();
+        if !status.success() {
+            if parsed.is_none() && !out.trim().is_empty() {
+                eprintln!("{out}");
+            }
             return Ok(());
         }
+        let Some(v) = parsed else {
+            return Ok(());
+        };
+        let Some(idx) = resolve_choice(&entries, &v) else {
+            return Ok(());
+        };
+        let Some(entry) = entries.get(idx) else {
+            return Ok(());
+        };
+        launch_entry(entry)?;
+        set_selected(&mut dialog, idx);
     }
-    if v.get("action").and_then(|x| x.as_str()) != Some("submit") {
-        return Ok(());
+}
+
+fn resolve_choice(entries: &[config::MenuEntry], outcome: &serde_json::Value) -> Option<usize> {
+    if let Some(hotkey) = outcome.get("hotkey").and_then(|x| x.as_str()) {
+        return entries
+            .iter()
+            .position(|entry| entry.key.to_string() == hotkey);
     }
-    let idx = v
+    if outcome.get("action").and_then(|x| x.as_str()) != Some("submit") {
+        return None;
+    }
+    let idx = outcome
         .get("values")
         .and_then(|x| x.get("pick"))
         .and_then(|x| x.as_str())
-        .and_then(|x| x.parse::<usize>().ok());
-    let Some(idx) = idx else {
-        return Ok(());
+        .and_then(|x| x.parse::<usize>().ok())?;
+    (idx < entries.len()).then_some(idx)
+}
+
+fn set_selected(dialog: &mut serde_json::Value, selected: usize) {
+    let Some(children) = dialog.get_mut("children").and_then(|v| v.as_array_mut()) else {
+        return;
     };
-    let Some(entry) = entries.get(idx) else {
-        return Ok(());
-    };
-    launch_entry(entry)?;
-    Ok(())
+    for child in children {
+        if child.get("id").and_then(|v| v.as_str()) != Some("list") {
+            continue;
+        }
+        let Some(items) = child.get_mut("children").and_then(|v| v.as_array_mut()) else {
+            continue;
+        };
+        for item in items {
+            if item.get("id").and_then(|v| v.as_str()) == Some("pick") {
+                if let Some(object) = item.as_object_mut() {
+                    object.insert("selected".into(), serde_json::json!(selected));
+                }
+            }
+        }
+    }
 }
 
 fn launch_entry(entry: &config::MenuEntry) -> io::Result<()> {
@@ -609,6 +635,54 @@ mod tests {
             rich[2]["label"],
             " <color fg=\"#6aa84f\" bold>n</color>  <color fg=\"#bbc9b0\">test1234</color>   <color fg=\"#7fa86b\">nmtui</color>"
         );
+    }
+
+    #[test]
+    fn resolve_choice_distinguishes_launches_from_quit() {
+        let entries = vec![test_entry('r'), test_entry('g')];
+        assert_eq!(
+            resolve_choice(
+                &entries,
+                &serde_json::json!({"hotkey": "g", "action": "submit"})
+            ),
+            Some(1)
+        );
+        assert_eq!(
+            resolve_choice(
+                &entries,
+                &serde_json::json!({"hotkey": "x", "action": "submit"})
+            ),
+            None
+        );
+        assert_eq!(
+            resolve_choice(
+                &entries,
+                &serde_json::json!({"action": "submit", "values": {"pick": "0"}})
+            ),
+            Some(0)
+        );
+        assert_eq!(
+            resolve_choice(&entries, &serde_json::json!({"action": "cancel"})),
+            None
+        );
+        assert_eq!(
+            resolve_choice(
+                &entries,
+                &serde_json::json!({"hotkey": "q", "action": "cancel"})
+            ),
+            None
+        );
+        let mut dialog = build_dialog(
+            vec![
+                serde_json::json!({"label": " r  rstl-tune   settings", "value": "0"}),
+                serde_json::json!({"label": " g  partition   rparted", "value": "1"}),
+            ],
+            build_hotkeys(&entries),
+            config::BorderStyle::Curved,
+            &config::Theme::default(),
+        );
+        set_selected(&mut dialog, 1);
+        assert_eq!(dialog["children"][1]["children"][0]["selected"], 1);
     }
 
     #[test]
