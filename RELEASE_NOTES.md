@@ -1,5 +1,15 @@
 # Releases
 
+`$ rstl-pick v2.7.1`
+
+this release fixes picker shortcuts when an entry uses the `f` key and keeps the remaining shortcuts working with older `ratl` releases.
+
+fixes:
+- pressing an entry's configured `f` key now launches it with `ratl` >= 1.5.1 instead of all hotkeys being dropped after an `unknown hotkey "f"` validation error
+- when `ratl` rejects one hotkey, the fallback removes only that binding and keeps the other entry keys, `j`/`k`, and `q` working
+
+https://github.com/arozoid/rstl-pick/compare/v2.7.0...v2.7.1
+
 `$ rstl-pick v2.7.0`
 
 this release moves the picker hints outside the box, keeps the first match selected while filtering, and adds configurable border styles.

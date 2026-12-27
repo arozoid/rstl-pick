@@ -235,6 +235,9 @@ fn run_ratl_with_fallback(
         if out.contains("while_typing") && strip_hotkey_while_typing(&mut current) {
             continue;
         }
+        if out.contains("unknown hotkey") && remove_unknown_hotkey(&mut current, &out) {
+            continue;
+        }
         if (out.contains("hotkeys") || out.contains("hotkey")) && remove_hotkeys(&mut current) {
             continue;
         }
@@ -336,6 +339,26 @@ fn strip_hotkey_while_typing(dialog: &mut serde_json::Value) -> bool {
         }
     }
     changed
+}
+
+/// ratl 1.5.0 rejects a plain `f` hotkey as a malformed function key and
+/// names only that key in the error. Drop just the rejected binding so the
+/// remaining shortcuts keep working.
+fn remove_unknown_hotkey(dialog: &mut serde_json::Value, out: &str) -> bool {
+    const MARKER: &str = "unknown hotkey \"";
+    let Some(start) = out.find(MARKER).map(|index| index + MARKER.len()) else {
+        return false;
+    };
+    let Some(end) = out[start..].find('"') else {
+        return false;
+    };
+    let key = &out[start..start + end];
+    let Some(hotkeys) = dialog.get_mut("hotkeys").and_then(|v| v.as_array_mut()) else {
+        return false;
+    };
+    let before = hotkeys.len();
+    hotkeys.retain(|hotkey| hotkey.get("key").and_then(|v| v.as_str()) != Some(key));
+    hotkeys.len() != before
 }
 
 fn remove_hotkeys(dialog: &mut serde_json::Value) -> bool {
@@ -517,6 +540,38 @@ mod tests {
             "↑↓/j/k move   enter run   q/esc quit"
         );
         assert!(!children.iter().any(|child| child["type"] == "spacer"));
+    }
+
+    #[test]
+    fn fallback_removes_only_the_rejected_hotkey() {
+        let hotkeys = build_hotkeys(&[test_entry('r'), test_entry('f')]);
+        let mut dialog = build_dialog(
+            vec![serde_json::json!({"label": " f  files   true", "value": "0"})],
+            hotkeys,
+            config::BorderStyle::Curved,
+        );
+        assert!(remove_unknown_hotkey(
+            &mut dialog,
+            "ratl: unknown hotkey \"f\""
+        ));
+        let remaining: Vec<_> = dialog["hotkeys"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|hotkey| hotkey["key"].as_str().unwrap())
+            .collect();
+        assert_eq!(
+            remaining,
+            ["r", "q", "j", "k", "tab", "shift+tab"].as_slice()
+        );
+        assert!(!remove_unknown_hotkey(
+            &mut dialog,
+            "ratl: unknown hotkey modifier \"hyper\""
+        ));
+        assert!(!remove_unknown_hotkey(
+            &mut dialog,
+            "ratl: unknown hotkey \"x\""
+        ));
     }
 
     #[test]
