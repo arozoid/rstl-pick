@@ -251,7 +251,9 @@ fn build_dialog(
         "initial_focus": "query",
         "enter_submits": true,
         "theme": {
-            "background": theme.background,
+            // Keep the dialog card/layout background identical to the search
+            // box and entry list so their padding and gap blend together.
+            "background": theme.input_background,
             "foreground": theme.foreground,
             "label": theme.label,
             "muted": theme.muted,
@@ -697,12 +699,15 @@ mod tests {
 
     #[test]
     fn dialog_configures_entry_hotkeys_theme_and_hint_margin() {
-        let mut theme = config::Theme::default();
-        theme.border = "#88c0d0".into();
-        theme.label = "#eceff4".into();
-        theme.input_foreground = "#ffffff".into();
-        theme.input_background = "#2e3440".into();
-        theme.muted = "#81a1c1".into();
+        let theme = config::Theme {
+            background: "#10120f".into(),
+            border: "#88c0d0".into(),
+            label: "#eceff4".into(),
+            input_foreground: "#ffffff".into(),
+            input_background: "#2e3440".into(),
+            muted: "#81a1c1".into(),
+            ..config::Theme::default()
+        };
         let hotkeys = build_hotkeys(&[test_entry('r')]);
         let dialog = build_dialog(
             vec![serde_json::json!({"label": " r  rstl-tune   settings", "value": "0"})],
@@ -729,12 +734,18 @@ mod tests {
         assert_eq!(dialog["gap"], 1);
         assert_eq!(dialog["theme"]["border"], "#88c0d0");
         assert_eq!(dialog["theme"]["label"], "#eceff4");
+        // the card/layout shares the list and input box background
+        assert_eq!(dialog["theme"]["background"], "#2e3440");
         let children = dialog["children"].as_array().unwrap();
         assert_eq!(children[0]["border"], "plain");
         assert_eq!(children[0]["style"]["fg"], "#88c0d0");
+        assert_eq!(children[0]["style"]["bg"], "#2e3440");
         assert_eq!(children[0]["children"][0]["style"]["fg"], "#ffffff");
+        assert_eq!(children[0]["children"][0]["style"]["bg"], "#2e3440");
         assert_eq!(children[1]["style"]["fg"], "#eceff4");
+        assert_eq!(children[1]["style"]["bg"], "#2e3440");
         assert_eq!(children[1]["children"][0]["style"]["fg"], "#eceff4");
+        assert_eq!(children[1]["children"][0]["style"]["bg"], "#2e3440");
         assert_eq!(children[1]["children"][0]["start_unselected"], false);
         let footer = children
             .iter()

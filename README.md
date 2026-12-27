@@ -61,7 +61,8 @@ set `preset` to `forest`, `dark` (`slate`), `catppuccin` (`mocha`), `nord`,
 `light`, or `mono` (`high_contrast`), then override any individual colour:
 `foreground`, `background`, `label`, `muted`, `border`, `title`, `accent`,
 `focus_foreground`, `focus_background`, `input_foreground`, `input_background`,
-`danger`, `error`, `hotkey`, and `hint`.
+`danger`, `error`, `hotkey`, and `hint`. the picker layout uses
+`input_background` so the card matches the search box and entry list.
 
 list rows align labels and hints into columns. with `ratl` >= 1.6.0, `hotkey`
 colours bold entry keys, `label` colours entry labels (brighter by default),
