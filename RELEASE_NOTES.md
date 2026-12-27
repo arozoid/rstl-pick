@@ -1,5 +1,18 @@
 # Releases
 
+`$ rstl-pick v2.7.3`
+
+this release adds aligned list columns, `<color>` markup styling, configurable themes, and `rparted` in the default config.
+
+features:
+- list labels and hints align into consistent columns
+- with `ratl` >= 1.6.0, entry hotkeys render bold in `hotkey`, labels render brighter in `label`, and hints render slightly greener in `hint` via `<color>` markup; older `ratl` releases fall back to plain aligned rows
+- new `[theme]` table supports presets (`forest`, `dark`, `catppuccin`, `nord`, `light`, `mono`) and per-field overrides including `hotkey` and `hint`
+- default config adds `partition` (`rparted`, hotkey `g`)
+- picker cards center against the full terminal dimensions on `ratl` >= 1.6.0
+
+https://github.com/arozoid/rstl-pick/compare/v2.7.2...v2.7.3
+
 `$ rstl-pick v2.7.2`
 
 this release adds a one-row margin between the search bar and the entry list.

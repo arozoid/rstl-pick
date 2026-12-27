@@ -39,23 +39,15 @@ fn main() -> io::Result<()> {
     };
 
     let border = menu.border;
+    let theme = menu.theme;
     let entries: Vec<_> = menu.entries.into_iter().filter(|e| e.available()).collect();
     if entries.is_empty() {
         return Ok(());
     }
 
-    let options: Vec<serde_json::Value> = entries
-        .iter()
-        .enumerate()
-        .map(|(i, e)| {
-            serde_json::json!({
-                "label": format!(" {}  {}   {}", e.key, e.label, e.hint),
-                "value": i.to_string()
-            })
-        })
-        .collect();
+    let options = build_options(&entries, &theme, ratl_supports_markup());
     let hotkeys = build_hotkeys(&entries);
-    let dialog = build_dialog(options, hotkeys, border);
+    let dialog = build_dialog(options, hotkeys, border, &theme);
 
     let (status, out) = run_ratl_with_fallback(&dialog)?;
     let parsed = serde_json::from_str::<serde_json::Value>(out.trim()).ok();
@@ -152,10 +144,74 @@ fn build_hotkeys(entries: &[config::MenuEntry]) -> Vec<serde_json::Value> {
     hotkeys
 }
 
+fn build_options(
+    entries: &[config::MenuEntry],
+    theme: &config::Theme,
+    use_markup: bool,
+) -> Vec<serde_json::Value> {
+    let max_label_width = entries
+        .iter()
+        .map(|entry| entry.label.chars().count())
+        .max()
+        .unwrap_or(0);
+    entries
+        .iter()
+        .enumerate()
+        .map(|(i, entry)| {
+            let pad = max_label_width.saturating_sub(entry.label.chars().count());
+            let padded_label = format!("{}{}", entry.label, " ".repeat(pad));
+            let label = if use_markup {
+                format!(
+                    " <color fg=\"{}\" bold>{}</color>  <color fg=\"{}\">{}</color>   <color fg=\"{}\">{}</color>",
+                    theme.hotkey, entry.key, theme.label, padded_label, theme.hint, entry.hint
+                )
+            } else {
+                format!(" {}  {}   {}", entry.key, padded_label, entry.hint)
+            };
+            serde_json::json!({
+                "label": label,
+                "value": i.to_string()
+            })
+        })
+        .collect()
+}
+
+fn parse_ratl_version(output: &str) -> Option<(u32, u32, u32)> {
+    let version = output
+        .split_whitespace()
+        .find(|part| part.chars().next().is_some_and(|ch| ch.is_ascii_digit()))?;
+    let mut parts = version.split('.');
+    let major = parts.next()?.parse().ok()?;
+    let minor = parts.next()?.parse().ok()?;
+    let patch = parts
+        .next()
+        .unwrap_or("0")
+        .chars()
+        .take_while(|ch| ch.is_ascii_digit())
+        .collect::<String>()
+        .parse()
+        .unwrap_or(0);
+    Some((major, minor, patch))
+}
+
+/// Inline `<color>` markup was added in ratl 1.6.0. Probe once so older ratl
+/// releases receive clean aligned plain text instead of raw tags.
+fn ratl_supports_markup() -> bool {
+    let Ok(output) = Command::new("ratl").arg("--version").output() else {
+        return false;
+    };
+    if !output.status.success() {
+        return false;
+    }
+    let text = String::from_utf8_lossy(&output.stdout);
+    parse_ratl_version(&text).is_some_and(|version| version >= (1, 6, 0))
+}
+
 fn build_dialog(
     options: Vec<serde_json::Value>,
     hotkeys: Vec<serde_json::Value>,
     border: config::BorderStyle,
+    theme: &config::Theme,
 ) -> serde_json::Value {
     serde_json::json!({
         "title": " pick ",
@@ -169,19 +225,19 @@ fn build_dialog(
         "initial_focus": "query",
         "enter_submits": true,
         "theme": {
-            "background": "#10120f",
-            "foreground": "#96a58a",
-            "label": "#96a58a",
-            "muted": "#8c9484",
-            "border": "#6aa84f",
-            "title": "#6aa84f",
-            "accent": "#6aa84f",
-            "focus_foreground": "#10120f",
-            "focus_background": "#6aa84f",
-            "input_foreground": "#d7dfd0",
-            "input_background": "#181a16",
-            "danger": "#d97777",
-            "error": "#d97777"
+            "background": theme.background,
+            "foreground": theme.foreground,
+            "label": theme.label,
+            "muted": theme.muted,
+            "border": theme.border,
+            "title": theme.title,
+            "accent": theme.accent,
+            "focus_foreground": theme.focus_foreground,
+            "focus_background": theme.focus_background,
+            "input_foreground": theme.input_foreground,
+            "input_background": theme.input_background,
+            "danger": theme.danger,
+            "error": theme.error
         },
         "symbols": {
             "radio_selected": "▶",
@@ -194,23 +250,25 @@ fn build_dialog(
         "hotkeys": hotkeys,
         "children": [
             {"type":"box","title":" search ","border":"plain","padding":0,"gap":0,
-             "style":{"fg":"#6aa84f","bg":"#181a16"},
+             "style":{"fg":theme.border,"bg":theme.input_background},
              "children":[
                 {"type":"text","id":"query","filter":"pick","filter_mode":"contains",
-                 "placeholder":"type to filter","style":{"fg":"#d7dfd0","bg":"#181a16"}}
+                 "placeholder":"type to filter",
+                 "style":{"fg":theme.input_foreground,"bg":theme.input_background}}
              ]},
             {"type":"box","id":"list","border":"none","padding":0,"gap":0,
-             "style":{"fg":"#96a58a","bg":"#181a16"},
+             "style":{"fg":theme.label,"bg":theme.input_background},
              "children":[
                 {"type":"radio","id":"pick","selected":0,"activation":"immediate",
                  "start_unselected":false,
-                 "options":options,"style":{"fg":"#96a58a","bg":"#181a16"}}
+                 "options":options,
+                 "style":{"fg":theme.label,"bg":theme.input_background}}
              ]},
             {"type":"footer","position":"bottom","alignment":"center",
-             "style":{"fg":"#8c9484"},
+             "style":{"fg":theme.muted},
              "children":[
                 {"type":"label","text":"↑↓/j/k move   enter run   q/esc quit",
-                 "style":{"fg":"#8c9484"}}
+                 "style":{"fg":theme.muted}}
              ]}
         ],
         "buttons": []
@@ -509,12 +567,74 @@ mod tests {
     }
 
     #[test]
-    fn dialog_configures_entry_hotkeys_and_hint_margin() {
+    fn options_align_columns_and_apply_markup_only_when_supported() {
+        let entries = vec![
+            config::MenuEntry {
+                label: "test".into(),
+                key: 't',
+                command: "ratl".into(),
+                hint: "ratl".into(),
+                clip_stdout: false,
+                needs: None,
+            },
+            config::MenuEntry {
+                label: "testsub".into(),
+                key: 's',
+                command: "rstl-tune".into(),
+                hint: "rstl-tune".into(),
+                clip_stdout: false,
+                needs: None,
+            },
+            config::MenuEntry {
+                label: "test1234".into(),
+                key: 'n',
+                command: "nmtui".into(),
+                hint: "nmtui".into(),
+                clip_stdout: false,
+                needs: None,
+            },
+        ];
+        let theme = config::Theme::default();
+        let plain = build_options(&entries, &theme, false);
+        assert_eq!(plain[0]["label"], " t  test       ratl");
+        assert_eq!(plain[1]["label"], " s  testsub    rstl-tune");
+        assert_eq!(plain[2]["label"], " n  test1234   nmtui");
+
+        let rich = build_options(&entries, &theme, true);
+        assert_eq!(
+            rich[0]["label"],
+            " <color fg=\"#6aa84f\" bold>t</color>  <color fg=\"#bbc9b0\">test    </color>   <color fg=\"#7fa86b\">ratl</color>"
+        );
+        assert_eq!(
+            rich[2]["label"],
+            " <color fg=\"#6aa84f\" bold>n</color>  <color fg=\"#bbc9b0\">test1234</color>   <color fg=\"#7fa86b\">nmtui</color>"
+        );
+    }
+
+    #[test]
+    fn parses_ratl_version_for_markup_gate() {
+        assert_eq!(parse_ratl_version("ratl 1.5.1\n"), Some((1, 5, 1)));
+        assert_eq!(parse_ratl_version("ratl 1.6.0\n"), Some((1, 6, 0)));
+        assert_eq!(parse_ratl_version("ratl 2.0.0-rc1\n"), Some((2, 0, 0)));
+        assert_eq!(parse_ratl_version("unknown"), None);
+        assert!(parse_ratl_version("ratl 1.5.1").unwrap() < (1, 6, 0));
+        assert!(parse_ratl_version("ratl 1.6.0").unwrap() >= (1, 6, 0));
+    }
+
+    #[test]
+    fn dialog_configures_entry_hotkeys_theme_and_hint_margin() {
+        let mut theme = config::Theme::default();
+        theme.border = "#88c0d0".into();
+        theme.label = "#eceff4".into();
+        theme.input_foreground = "#ffffff".into();
+        theme.input_background = "#2e3440".into();
+        theme.muted = "#81a1c1".into();
         let hotkeys = build_hotkeys(&[test_entry('r')]);
         let dialog = build_dialog(
             vec![serde_json::json!({"label": " r  rstl-tune   settings", "value": "0"})],
             hotkeys,
             config::BorderStyle::Triple,
+            &theme,
         );
         assert_eq!(dialog["hotkeys"][0]["key"], "r");
         assert_eq!(dialog["hotkeys"][0]["action"], "return");
@@ -533,8 +653,14 @@ mod tests {
         assert_eq!(dialog["initial_focus"], "query");
         assert_eq!(dialog["border"], "triple");
         assert_eq!(dialog["gap"], 1);
+        assert_eq!(dialog["theme"]["border"], "#88c0d0");
+        assert_eq!(dialog["theme"]["label"], "#eceff4");
         let children = dialog["children"].as_array().unwrap();
         assert_eq!(children[0]["border"], "plain");
+        assert_eq!(children[0]["style"]["fg"], "#88c0d0");
+        assert_eq!(children[0]["children"][0]["style"]["fg"], "#ffffff");
+        assert_eq!(children[1]["style"]["fg"], "#eceff4");
+        assert_eq!(children[1]["children"][0]["style"]["fg"], "#eceff4");
         assert_eq!(children[1]["children"][0]["start_unselected"], false);
         let footer = children
             .iter()
@@ -542,6 +668,7 @@ mod tests {
             .unwrap();
         assert_eq!(footer["position"], "bottom");
         assert_eq!(footer["alignment"], "center");
+        assert_eq!(footer["style"]["fg"], "#81a1c1");
         assert_eq!(
             footer["children"][0]["text"],
             "↑↓/j/k move   enter run   q/esc quit"
@@ -556,6 +683,7 @@ mod tests {
             vec![serde_json::json!({"label": " f  files   true", "value": "0"})],
             hotkeys,
             config::BorderStyle::Curved,
+            &config::Theme::default(),
         );
         assert!(remove_unknown_hotkey(
             &mut dialog,
@@ -587,6 +715,7 @@ mod tests {
             vec![serde_json::json!({"label": " r  rstl-tune   settings", "value": "0"})],
             vec![serde_json::json!({"key": "r", "action": "return", "while_typing": true})],
             config::BorderStyle::Quadruple,
+            &config::Theme::default(),
         );
         assert!(strip_hotkey_while_typing(&mut dialog));
         assert!(dialog["hotkeys"][0].get("while_typing").is_none());

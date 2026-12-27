@@ -44,7 +44,32 @@ struct ConfigFile {
     /// Border glyph style for the picker card.
     #[serde(default = "default_border")]
     border: String,
+    #[serde(default)]
+    theme: ThemeToml,
     entries: Vec<EntryToml>,
+}
+
+/// Optional `[theme]` table. Unset colours inherit from the preset (or the
+/// built-in forest theme); `hotkey` and `hint` style the list markup.
+#[derive(Debug, Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+struct ThemeToml {
+    preset: Option<String>,
+    foreground: Option<String>,
+    background: Option<String>,
+    label: Option<String>,
+    muted: Option<String>,
+    border: Option<String>,
+    title: Option<String>,
+    accent: Option<String>,
+    focus_foreground: Option<String>,
+    focus_background: Option<String>,
+    input_foreground: Option<String>,
+    input_background: Option<String>,
+    danger: Option<String>,
+    error: Option<String>,
+    hotkey: Option<String>,
+    hint: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -69,6 +94,238 @@ pub struct Menu {
     #[allow(dead_code)]
     pub display: usize,
     pub border: BorderStyle,
+    pub theme: Theme,
+}
+
+/// Fully resolved picker colours. The ratl theme fields are kept as strings so
+/// they can be passed straight through in the dialog JSON.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Theme {
+    pub foreground: String,
+    pub background: String,
+    pub label: String,
+    pub muted: String,
+    pub border: String,
+    pub title: String,
+    pub accent: String,
+    pub focus_foreground: String,
+    pub focus_background: String,
+    pub input_foreground: String,
+    pub input_background: String,
+    pub danger: String,
+    pub error: String,
+    /// Colour used for entry hotkey letters in list rows.
+    pub hotkey: String,
+    /// Colour used for entry hints in list rows.
+    pub hint: String,
+}
+
+impl Default for Theme {
+    fn default() -> Self {
+        Self {
+            foreground: "#bbc9b0".into(),
+            background: "#10120f".into(),
+            label: "#bbc9b0".into(),
+            muted: "#8c9484".into(),
+            border: "#6aa84f".into(),
+            title: "#6aa84f".into(),
+            accent: "#6aa84f".into(),
+            focus_foreground: "#10120f".into(),
+            focus_background: "#6aa84f".into(),
+            input_foreground: "#d7dfd0".into(),
+            input_background: "#181a16".into(),
+            danger: "#d97777".into(),
+            error: "#d97777".into(),
+            hotkey: "#6aa84f".into(),
+            hint: "#7fa86b".into(),
+        }
+    }
+}
+
+impl Theme {
+    fn from_toml(raw: ThemeToml) -> Result<Self, String> {
+        let mut theme = match raw.preset.as_deref() {
+            Some(name) => Self::preset(name)?,
+            None => Self::default(),
+        };
+        let overrides = [
+            ("foreground", raw.foreground, &mut theme.foreground),
+            ("background", raw.background, &mut theme.background),
+            ("label", raw.label, &mut theme.label),
+            ("muted", raw.muted, &mut theme.muted),
+            ("border", raw.border, &mut theme.border),
+            ("title", raw.title, &mut theme.title),
+            ("accent", raw.accent, &mut theme.accent),
+            (
+                "focus_foreground",
+                raw.focus_foreground,
+                &mut theme.focus_foreground,
+            ),
+            (
+                "focus_background",
+                raw.focus_background,
+                &mut theme.focus_background,
+            ),
+            (
+                "input_foreground",
+                raw.input_foreground,
+                &mut theme.input_foreground,
+            ),
+            (
+                "input_background",
+                raw.input_background,
+                &mut theme.input_background,
+            ),
+            ("danger", raw.danger, &mut theme.danger),
+            ("error", raw.error, &mut theme.error),
+            ("hotkey", raw.hotkey, &mut theme.hotkey),
+            ("hint", raw.hint, &mut theme.hint),
+        ];
+        for (name, value, slot) in overrides {
+            if let Some(value) = value {
+                *slot = validate_color(name, &value)?;
+            }
+        }
+        Ok(theme)
+    }
+
+    fn preset(name: &str) -> Result<Self, String> {
+        let normalized = name.trim().to_ascii_lowercase().replace([' ', '-'], "_");
+        let mut theme = match normalized.as_str() {
+            "forest" => Self {
+                foreground: "reset".into(),
+                background: "reset".into(),
+                label: "reset".into(),
+                muted: "#659b75".into(),
+                border: "#76a882".into(),
+                title: "#e8f5ea".into(),
+                accent: "#83b394".into(),
+                focus_foreground: "#000000".into(),
+                focus_background: "#76a882".into(),
+                input_foreground: "#e0e6e0".into(),
+                input_background: "#252825".into(),
+                danger: "light_red".into(),
+                error: "red".into(),
+                hotkey: "#83b394".into(),
+                hint: "#659b75".into(),
+            },
+            "dark" | "slate" => Self {
+                foreground: "#e2e8f0".into(),
+                background: "#0f172a".into(),
+                label: "#e2e8f0".into(),
+                muted: "#94a3b8".into(),
+                border: "#60a5fa".into(),
+                title: "#f1f5f9".into(),
+                accent: "#60a5fa".into(),
+                focus_foreground: "#0f172a".into(),
+                focus_background: "#60a5fa".into(),
+                input_foreground: "#e2e8f0".into(),
+                input_background: "#1e293b".into(),
+                danger: "#f87171".into(),
+                error: "#f87171".into(),
+                hotkey: "#60a5fa".into(),
+                hint: "#94a3b8".into(),
+            },
+            "catppuccin" | "mocha" => Self {
+                foreground: "#cdd6f4".into(),
+                background: "#1e1e2e".into(),
+                label: "#cdd6f4".into(),
+                muted: "#6c7086".into(),
+                border: "#89b4fa".into(),
+                title: "#b4befe".into(),
+                accent: "#a6e3a1".into(),
+                focus_foreground: "#1e1e2e".into(),
+                focus_background: "#89b4fa".into(),
+                input_foreground: "#cdd6f4".into(),
+                input_background: "#313244".into(),
+                danger: "#f38ba8".into(),
+                error: "#f38ba8".into(),
+                hotkey: "#a6e3a1".into(),
+                hint: "#6c7086".into(),
+            },
+            "nord" => Self {
+                foreground: "#d8dee9".into(),
+                background: "#2e3440".into(),
+                label: "#eceff4".into(),
+                muted: "#81a1c1".into(),
+                border: "#88c0d0".into(),
+                title: "#eceff4".into(),
+                accent: "#a3be8c".into(),
+                focus_foreground: "#2e3440".into(),
+                focus_background: "#88c0d0".into(),
+                input_foreground: "#eceff4".into(),
+                input_background: "#3b4252".into(),
+                danger: "#bf616a".into(),
+                error: "#bf616a".into(),
+                hotkey: "#a3be8c".into(),
+                hint: "#81a1c1".into(),
+            },
+            "light" => Self {
+                foreground: "#1e293b".into(),
+                background: "#f8fafc".into(),
+                label: "#1e293b".into(),
+                muted: "#64748b".into(),
+                border: "#3b82f6".into(),
+                title: "#0f172a".into(),
+                accent: "#2563eb".into(),
+                focus_foreground: "#ffffff".into(),
+                focus_background: "#2563eb".into(),
+                input_foreground: "#0f172a".into(),
+                input_background: "#e2e8f0".into(),
+                danger: "#dc2626".into(),
+                error: "#dc2626".into(),
+                hotkey: "#2563eb".into(),
+                hint: "#64748b".into(),
+            },
+            "mono" | "high_contrast" => Self {
+                foreground: "white".into(),
+                background: "black".into(),
+                label: "white".into(),
+                muted: "gray".into(),
+                border: "white".into(),
+                title: "white".into(),
+                accent: "cyan".into(),
+                focus_foreground: "black".into(),
+                focus_background: "cyan".into(),
+                input_foreground: "white".into(),
+                input_background: "dark_gray".into(),
+                danger: "light_red".into(),
+                error: "light_red".into(),
+                hotkey: "cyan".into(),
+                hint: "gray".into(),
+            },
+            _ => {
+                return Err(format!(
+                    "unknown theme preset \"{name}\" (use forest, dark, catppuccin, nord, light, or mono)"
+                ));
+            }
+        };
+        theme.normalize_key_hint();
+        Ok(theme)
+    }
+
+    fn normalize_key_hint(&mut self) {
+        if self.hotkey.trim().is_empty() {
+            self.hotkey = self.accent.clone();
+        }
+        if self.hint.trim().is_empty() {
+            self.hint = self.muted.clone();
+        }
+    }
+}
+
+fn validate_color(field: &str, raw: &str) -> Result<String, String> {
+    let value = raw.trim();
+    if value.is_empty() {
+        return Err(format!("theme colour {field} must not be empty"));
+    }
+    if value
+        .chars()
+        .any(|character| character.is_control() || matches!(character, '"' | '\'' | '<' | '>'))
+    {
+        return Err(format!("theme colour {field} contains invalid characters"));
+    }
+    Ok(value.to_string())
 }
 
 /// Border glyph choices accepted by the picker config.
@@ -156,6 +413,7 @@ pub fn parse(source: &str) -> Result<Menu, String> {
         return Err("display must be at least 1".into());
     }
     let border = BorderStyle::parse(&file.border)?;
+    let theme = Theme::from_toml(file.theme)?;
 
     let mut seen = HashSet::new();
     let mut entries = Vec::with_capacity(file.entries.len());
@@ -226,16 +484,20 @@ pub fn parse(source: &str) -> Result<Menu, String> {
         entries,
         display,
         border,
+        theme,
     })
 }
 
 /// The default menu, written out when no config file exists yet.
 pub fn default_toml() -> &'static str {
-    r#"# rstl-pick menu configuration.
+    r##"# rstl-pick menu configuration.
 #   display  how many rows the picker shows at once before it scrolls (default 9)
 #   border   picker border style: square, curved (default), double, thick,
 #            dashed, curved_dashed, triple, quadruple, heavy_dashed,
 #            heavy_triple, heavy_quadruple, left, or none
+# [theme] customizes the picker colours. Set preset to forest, dark,
+#   catppuccin, nord, light, or mono, then override any individual colour.
+#   hotkey/hint colour the list markup; unset fields inherit the preset.
 # Each [[entries]] block is one row in the picker:
 #   label   shown in the list
 #   key     one character; press it in the picker to launch this entry
@@ -246,6 +508,23 @@ pub fn default_toml() -> &'static str {
 
 display = 9
 border = "curved"
+
+[theme]
+foreground = "#bbc9b0"
+background = "#10120f"
+label = "#bbc9b0"
+muted = "#8c9484"
+border = "#6aa84f"
+title = "#6aa84f"
+accent = "#6aa84f"
+focus_foreground = "#10120f"
+focus_background = "#6aa84f"
+input_foreground = "#d7dfd0"
+input_background = "#181a16"
+danger = "#d97777"
+error = "#d97777"
+hotkey = "#6aa84f"
+hint = "#7fa86b"
 
 [[entries]]
 label = "rstl"
@@ -293,6 +572,12 @@ hint = "spf / rovr / lf"
 needs = ["spf", "rovr", "lf"]
 
 [[entries]]
+label = "partition"
+command = "rparted"
+key = "g"
+needs = ["rparted"]
+
+[[entries]]
 label = "calculator"
 command = "eva"
 key = "e"
@@ -310,7 +595,7 @@ label = "calendar"
 command = "chroncal"
 key = "d"
 needs = ["chroncal"]
-"#
+"##
 }
 
 /// The config path given on the command line, if any.
@@ -406,8 +691,9 @@ mod tests {
         let menu = parse(default_toml()).unwrap();
         assert_eq!(menu.display, 9);
         assert_eq!(menu.border, BorderStyle::Curved);
+        assert_eq!(menu.theme, Theme::default());
         let entries = &menu.entries;
-        assert_eq!(entries.len(), 10);
+        assert_eq!(entries.len(), 11);
         // the rstl row comes first, so it is on screen without scrolling
         assert_eq!(entries[0].key, 'r');
         assert_eq!(entries[0].label, "rstl");
@@ -415,6 +701,10 @@ mod tests {
         assert_eq!(entries[1].key, 'n');
         assert_eq!(entries[6].label, "files");
         assert!(!entries[6].available() || entries[6].needs.is_some());
+        assert_eq!(entries[7].label, "partition");
+        assert_eq!(entries[7].command, "rparted");
+        assert_eq!(entries[7].key, 'g');
+        assert_eq!(entries[7].needs.as_ref().unwrap(), &["rparted".to_string()]);
     }
 
     #[test]
@@ -527,5 +817,68 @@ key = "t"
         assert!(!on_path_in("rstl-pick-test-plain", &path));
 
         fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn parses_theme_preset_with_overrides() {
+        let src = r##"
+[theme]
+preset = "nord"
+accent = "#ff8800"
+hotkey = "#00ff00"
+hint = "#112233"
+
+[[entries]]
+label = "test"
+command = "echo hi"
+key = "t"
+"##;
+        let menu = parse(src).unwrap();
+        assert_eq!(menu.theme.foreground, "#d8dee9");
+        assert_eq!(menu.theme.background, "#2e3440");
+        assert_eq!(menu.theme.accent, "#ff8800");
+        assert_eq!(menu.theme.hotkey, "#00ff00");
+        assert_eq!(menu.theme.hint, "#112233");
+    }
+
+    #[test]
+    fn rejects_unknown_theme_preset_and_field() {
+        let bad_preset = r##"
+[theme]
+preset = "vaporwave"
+
+[[entries]]
+label = "test"
+command = "true"
+key = "t"
+"##;
+        assert!(parse(bad_preset)
+            .unwrap_err()
+            .contains("unknown theme preset"));
+
+        let bad_field = r##"
+[theme]
+sparkle = "#ffffff"
+
+[[entries]]
+label = "test"
+command = "true"
+key = "t"
+"##;
+        assert!(parse(bad_field).is_err());
+    }
+
+    #[test]
+    fn rejects_unsafe_theme_colour() {
+        let src = r##"
+[theme]
+accent = "#fff\"<"
+
+[[entries]]
+label = "test"
+command = "true"
+key = "t"
+"##;
+        assert!(parse(src).unwrap_err().contains("theme colour"));
     }
 }

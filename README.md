@@ -39,11 +39,12 @@ each `[[entries]]` block is one row. the defaults (written on first run):
   `wl-copy`, falling back to `xclip`/`xsel`)
 - `spf` / `rovr` / `lf`: files (runs the first of them that is installed,
   in that order; `spf` is the superfile binary)
+- `rparted`: partition (`g`)
 - `eva`: calculator
 - `kew`: music
 - `chroncal`: calendar
 
-top-level option (before the `[[entries]]` blocks):
+top-level options (before the `[[entries]]` blocks):
 
 | field     | meaning |
 |-----------|---------|
@@ -53,6 +54,19 @@ top-level option (before the `[[entries]]` blocks):
 `plain` and `rounded` are accepted as aliases for `square` and `curved`.
 older `ratl` releases without the newer dashed styles fall back to a rounded
 border.
+
+optional `[theme]` table:
+
+set `preset` to `forest`, `dark` (`slate`), `catppuccin` (`mocha`), `nord`,
+`light`, or `mono` (`high_contrast`), then override any individual colour:
+`foreground`, `background`, `label`, `muted`, `border`, `title`, `accent`,
+`focus_foreground`, `focus_background`, `input_foreground`, `input_background`,
+`danger`, `error`, `hotkey`, and `hint`.
+
+list rows align labels and hints into columns. with `ratl` >= 1.6.0, `hotkey`
+colours bold entry keys, `label` colours entry labels (brighter by default),
+and `hint` colours the hints (slightly greener by default) via inline `<color>`
+markup. older `ratl` releases receive aligned plain rows without markup tags.
 
 fields, per entry:
 
