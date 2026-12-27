@@ -164,7 +164,7 @@ fn build_dialog(
         "min_width": 36,
         "max_width": 70,
         "padding": 1,
-        "gap": 0,
+        "gap": 1,
         "buttons_align": "center",
         "initial_focus": "query",
         "enter_submits": true,
@@ -298,6 +298,10 @@ fn fallback_border_style(dialog: &mut serde_json::Value) -> bool {
 /// Older ratl releases render a top-level footer inside the card or reject it.
 /// Put the footer label back into the card flow with the historical spacer.
 fn inline_footer(dialog: &mut serde_json::Value) -> bool {
+    let gap = dialog
+        .get("gap")
+        .and_then(|value| value.as_u64())
+        .unwrap_or(0);
     let Some(children) = dialog
         .get_mut("children")
         .and_then(|value| value.as_array_mut())
@@ -315,7 +319,9 @@ fn inline_footer(dialog: &mut serde_json::Value) -> bool {
                 .cloned()
                 .unwrap_or_default();
             if !footer_children.is_empty() {
-                updated.push(serde_json::json!({"type":"spacer","height":1}));
+                if gap == 0 {
+                    updated.push(serde_json::json!({"type":"spacer","height":1}));
+                }
                 updated.extend(footer_children);
             }
         } else {
@@ -526,6 +532,7 @@ mod tests {
         assert_eq!(dialog["hotkeys"][5]["key"], "shift+tab");
         assert_eq!(dialog["initial_focus"], "query");
         assert_eq!(dialog["border"], "triple");
+        assert_eq!(dialog["gap"], 1);
         let children = dialog["children"].as_array().unwrap();
         assert_eq!(children[0]["border"], "plain");
         assert_eq!(children[1]["children"][0]["start_unselected"], false);
@@ -611,6 +618,11 @@ mod tests {
             .iter()
             .any(|child| child["type"] == "label"
                 && child["text"] == "↑↓/j/k move   enter run   q/esc quit"));
+        assert!(!dialog["children"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|child| child["type"] == "spacer"));
         assert!(!inline_footer(&mut dialog));
     }
 }

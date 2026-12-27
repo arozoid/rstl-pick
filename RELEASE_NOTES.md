@@ -1,5 +1,14 @@
 # Releases
 
+`$ rstl-pick v2.7.2`
+
+this release adds a one-row margin between the search bar and the entry list.
+
+changes:
+- add a single blank row between the search box and the picker list
+
+https://github.com/arozoid/rstl-pick/compare/v2.7.1...v2.7.2
+
 `$ rstl-pick v2.7.1`
 
 this release fixes picker shortcuts when an entry uses the `f` key and keeps the remaining shortcuts working with older `ratl` releases.
