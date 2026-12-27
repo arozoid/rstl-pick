@@ -4,13 +4,14 @@ compact fuzzy-search picker for launching terminal apps of the
 [`rstl.sway`](https://github.com/arozoid/rstl.sway) rice.
 
 type in the separate search box to filter the entry list, use arrow keys or
-`j`/`k` to move through matches, and press `enter` to run. the search input
-stays focused while the selected entry is highlighted in the list. pressing a
-configured entry key launches that entry immediately, and `q` or `esc` quits.
-the picker is rendered by [`ratl`](https://github.com/arozoid/ratl) >= 1.4.0
-(with fallbacks for older releases), so it uses ratl's normal keyboard/mouse
-behavior. entries whose program is not installed on the system are hidden from
-the list.
+`j`/`k` to move through matches, and press `enter` to run. editing the query
+always selects the first matching entry. the search input stays focused while
+the selected entry is highlighted in the list, and the footer hints sit below
+the picker box. pressing a configured entry key launches that entry
+immediately, and `q` or `esc` quits. the picker is rendered by
+[`ratl`](https://github.com/arozoid/ratl) >= 1.5.0 (with fallbacks for older
+releases), so it uses ratl's normal keyboard/mouse behavior. entries whose
+program is not installed on the system are hidden from the list.
 
 ## configuration
 
@@ -47,6 +48,11 @@ top-level option (before the `[[entries]]` blocks):
 | field     | meaning |
 |-----------|---------|
 | `display` | how many rows the picker shows at once before the list scrolls (default 9) |
+| `border`  | picker box border style: `square`, `curved` (default), `double`, `thick`, `dashed`, `curved_dashed`, `triple`, `quadruple`, `heavy_dashed`, `heavy_triple`, `heavy_quadruple`, `left`, or `none` |
+
+`plain` and `rounded` are accepted as aliases for `square` and `curved`.
+older `ratl` releases without the newer dashed styles fall back to a rounded
+border.
 
 fields, per entry:
 

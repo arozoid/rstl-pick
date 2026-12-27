@@ -38,6 +38,7 @@ fn main() -> io::Result<()> {
         }
     };
 
+    let border = menu.border;
     let entries: Vec<_> = menu.entries.into_iter().filter(|e| e.available()).collect();
     if entries.is_empty() {
         return Ok(());
@@ -54,7 +55,7 @@ fn main() -> io::Result<()> {
         })
         .collect();
     let hotkeys = build_hotkeys(&entries);
-    let dialog = build_dialog(options, hotkeys);
+    let dialog = build_dialog(options, hotkeys, border);
 
     let (status, out) = run_ratl_with_fallback(&dialog)?;
     let parsed = serde_json::from_str::<serde_json::Value>(out.trim()).ok();
@@ -154,9 +155,11 @@ fn build_hotkeys(entries: &[config::MenuEntry]) -> Vec<serde_json::Value> {
 fn build_dialog(
     options: Vec<serde_json::Value>,
     hotkeys: Vec<serde_json::Value>,
+    border: config::BorderStyle,
 ) -> serde_json::Value {
     serde_json::json!({
         "title": " pick ",
+        "border": border.ratl_name(),
         "width": 48,
         "min_width": 36,
         "max_width": 70,
@@ -203,8 +206,12 @@ fn build_dialog(
                  "start_unselected":false,
                  "options":options,"style":{"fg":"#96a58a","bg":"#181a16"}}
              ]},
-            {"type":"spacer","height":1},
-            {"type":"label","text":"↑↓/j/k move   enter run   q/esc quit","style":{"fg":"#8c9484"}}
+            {"type":"footer","position":"bottom","alignment":"center",
+             "style":{"fg":"#8c9484"},
+             "children":[
+                {"type":"label","text":"↑↓/j/k move   enter run   q/esc quit",
+                 "style":{"fg":"#8c9484"}}
+             ]}
         ],
         "buttons": []
     })
@@ -243,8 +250,79 @@ fn run_ratl_with_fallback(
                 continue;
             }
         }
+        if out.contains("footer") && inline_footer(&mut current) {
+            continue;
+        }
+        if border_error(&current, &out) && fallback_border_style(&mut current) {
+            continue;
+        }
         return Ok((status, out));
     }
+}
+
+fn border_error(dialog: &serde_json::Value, out: &str) -> bool {
+    let Some(border) = dialog.get("border").and_then(|value| value.as_str()) else {
+        return false;
+    };
+    out.contains("border") || out.contains(border)
+}
+
+/// ratl < 1.5 only knows plain/rounded/double/thick/left/none. Fall back to a
+/// rounded border, then drop the field altogether for releases without border
+/// configuration.
+fn fallback_border_style(dialog: &mut serde_json::Value) -> bool {
+    let Some(object) = dialog.as_object_mut() else {
+        return false;
+    };
+    let Some(border) = object
+        .get("border")
+        .and_then(|value| value.as_str())
+        .map(str::to_owned)
+    else {
+        return false;
+    };
+    if matches!(
+        border.as_str(),
+        "plain" | "rounded" | "double" | "thick" | "left" | "none"
+    ) {
+        object.remove("border").is_some()
+    } else {
+        object.insert("border".into(), serde_json::json!("rounded"));
+        true
+    }
+}
+
+/// Older ratl releases render a top-level footer inside the card or reject it.
+/// Put the footer label back into the card flow with the historical spacer.
+fn inline_footer(dialog: &mut serde_json::Value) -> bool {
+    let Some(children) = dialog
+        .get_mut("children")
+        .and_then(|value| value.as_array_mut())
+    else {
+        return false;
+    };
+    let mut changed = false;
+    let mut updated = Vec::with_capacity(children.len());
+    for child in children.iter() {
+        if child.get("type").and_then(|value| value.as_str()) == Some("footer") {
+            changed = true;
+            let footer_children = child
+                .get("children")
+                .and_then(|value| value.as_array())
+                .cloned()
+                .unwrap_or_default();
+            if !footer_children.is_empty() {
+                updated.push(serde_json::json!({"type":"spacer","height":1}));
+                updated.extend(footer_children);
+            }
+        } else {
+            updated.push(child.clone());
+        }
+    }
+    if changed {
+        *children = updated;
+    }
+    changed
 }
 
 fn strip_hotkey_while_typing(dialog: &mut serde_json::Value) -> bool {
@@ -407,6 +485,7 @@ mod tests {
         let dialog = build_dialog(
             vec![serde_json::json!({"label": " r  rstl-tune   settings", "value": "0"})],
             hotkeys,
+            config::BorderStyle::Triple,
         );
         assert_eq!(dialog["hotkeys"][0]["key"], "r");
         assert_eq!(dialog["hotkeys"][0]["action"], "return");
@@ -423,12 +502,21 @@ mod tests {
         assert_eq!(dialog["hotkeys"][4]["action"], "focus");
         assert_eq!(dialog["hotkeys"][5]["key"], "shift+tab");
         assert_eq!(dialog["initial_focus"], "query");
+        assert_eq!(dialog["border"], "triple");
         let children = dialog["children"].as_array().unwrap();
         assert_eq!(children[0]["border"], "plain");
         assert_eq!(children[1]["children"][0]["start_unselected"], false);
-        assert!(children
+        let footer = children
             .iter()
-            .any(|child| child["type"] == "spacer" && child["height"] == 1));
+            .find(|child| child["type"] == "footer")
+            .unwrap();
+        assert_eq!(footer["position"], "bottom");
+        assert_eq!(footer["alignment"], "center");
+        assert_eq!(
+            footer["children"][0]["text"],
+            "↑↓/j/k move   enter run   q/esc quit"
+        );
+        assert!(!children.iter().any(|child| child["type"] == "spacer"));
     }
 
     #[test]
@@ -436,6 +524,7 @@ mod tests {
         let mut dialog = build_dialog(
             vec![serde_json::json!({"label": " r  rstl-tune   settings", "value": "0"})],
             vec![serde_json::json!({"key": "r", "action": "return", "while_typing": true})],
+            config::BorderStyle::Quadruple,
         );
         assert!(strip_hotkey_while_typing(&mut dialog));
         assert!(dialog["hotkeys"][0].get("while_typing").is_none());
@@ -445,6 +534,28 @@ mod tests {
         assert_eq!(dialog["children"][1]["search"], "contains");
         assert!(dialog["children"][0]["children"][0].get("filter").is_none());
         assert!(remove_list_search(&mut dialog));
-        assert!(dialog["children"][1].get("search").is_none());
+        assert_eq!(dialog["children"][1].get("search"), None);
+        assert!(border_error(
+            &dialog,
+            "unknown variant `quadruple`, expected one of `plain`"
+        ));
+        assert!(fallback_border_style(&mut dialog));
+        assert_eq!(dialog["border"], "rounded");
+        assert!(fallback_border_style(&mut dialog));
+        assert_eq!(dialog.get("border"), None);
+        assert!(!fallback_border_style(&mut dialog));
+        assert!(inline_footer(&mut dialog));
+        assert!(!dialog["children"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|child| child["type"] == "footer"));
+        assert!(dialog["children"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|child| child["type"] == "label"
+                && child["text"] == "↑↓/j/k move   enter run   q/esc quit"));
+        assert!(!inline_footer(&mut dialog));
     }
 }

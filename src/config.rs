@@ -41,6 +41,9 @@ struct ConfigFile {
     /// How many rows the picker shows at once before the list scrolls.
     #[serde(default = "default_display")]
     display: usize,
+    /// Border glyph style for the picker card.
+    #[serde(default = "default_border")]
+    border: String,
     entries: Vec<EntryToml>,
 }
 
@@ -59,17 +62,85 @@ struct EntryToml {
 }
 
 /// A parsed menu: the entries plus the picker's presentation settings.
+#[derive(Debug)]
 pub struct Menu {
     pub entries: Vec<MenuEntry>,
     /// Kept for config compatibility (ratl renders the picker).
     #[allow(dead_code)]
     pub display: usize,
+    pub border: BorderStyle,
+}
+
+/// Border glyph choices accepted by the picker config.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BorderStyle {
+    Square,
+    Curved,
+    Double,
+    Thick,
+    Dashed,
+    CurvedDashed,
+    Triple,
+    Quadruple,
+    HeavyDashed,
+    HeavyTriple,
+    HeavyQuadruple,
+    Left,
+    None,
+}
+
+impl BorderStyle {
+    pub fn parse(value: &str) -> Result<Self, String> {
+        let normalized = value.trim().to_ascii_lowercase().replace('-', "_");
+        match normalized.as_str() {
+            "square" | "plain" => Ok(Self::Square),
+            "curved" | "rounded" => Ok(Self::Curved),
+            "double" => Ok(Self::Double),
+            "thick" => Ok(Self::Thick),
+            "dashed" | "square_dashed" | "double_dashed" | "light_double_dashed" => Ok(Self::Dashed),
+            "curved_dashed" | "rounded_dashed" | "dashed_curved" => Ok(Self::CurvedDashed),
+            "triple" | "triple_dashed" | "light_triple_dashed" => Ok(Self::Triple),
+            "quadruple" | "quadruple_dashed" | "light_quadruple_dashed" => Ok(Self::Quadruple),
+            "heavy_dashed" | "heavy_double_dashed" => Ok(Self::HeavyDashed),
+            "heavy_triple" | "heavy_triple_dashed" => Ok(Self::HeavyTriple),
+            "heavy_quadruple" | "heavy_quadruple_dashed" => Ok(Self::HeavyQuadruple),
+            "left" => Ok(Self::Left),
+            "none" => Ok(Self::None),
+            other => Err(format!(
+                "unknown border style \"{other}\" (use square, curved, double, thick, dashed, curved_dashed, triple, quadruple, heavy_dashed, heavy_triple, heavy_quadruple, left, or none)"
+            )),
+        }
+    }
+
+    /// Name sent to ratl. Square/curved map to ratl's older plain/rounded
+    /// names so the picker keeps working with ratl < 1.5.
+    pub fn ratl_name(self) -> &'static str {
+        match self {
+            Self::Square => "plain",
+            Self::Curved => "rounded",
+            Self::Double => "double",
+            Self::Thick => "thick",
+            Self::Dashed => "dashed",
+            Self::CurvedDashed => "curved_dashed",
+            Self::Triple => "triple",
+            Self::Quadruple => "quadruple",
+            Self::HeavyDashed => "heavy_dashed",
+            Self::HeavyTriple => "heavy_triple",
+            Self::HeavyQuadruple => "heavy_quadruple",
+            Self::Left => "left",
+            Self::None => "none",
+        }
+    }
 }
 
 /// Default for `display` when the config does not set it. Keeps the
 /// historical panel: search box + notice + 9 list rows.
 fn default_display() -> usize {
     9
+}
+
+fn default_border() -> String {
+    "curved".into()
 }
 
 /// Parse and validate the config text into menu entries.
@@ -84,6 +155,7 @@ pub fn parse(source: &str) -> Result<Menu, String> {
     if display == 0 {
         return Err("display must be at least 1".into());
     }
+    let border = BorderStyle::parse(&file.border)?;
 
     let mut seen = HashSet::new();
     let mut entries = Vec::with_capacity(file.entries.len());
@@ -150,13 +222,20 @@ pub fn parse(source: &str) -> Result<Menu, String> {
             needs,
         });
     }
-    Ok(Menu { entries, display })
+    Ok(Menu {
+        entries,
+        display,
+        border,
+    })
 }
 
 /// The default menu, written out when no config file exists yet.
 pub fn default_toml() -> &'static str {
     r#"# rstl-pick menu configuration.
 #   display  how many rows the picker shows at once before it scrolls (default 9)
+#   border   picker border style: square, curved (default), double, thick,
+#            dashed, curved_dashed, triple, quadruple, heavy_dashed,
+#            heavy_triple, heavy_quadruple, left, or none
 # Each [[entries]] block is one row in the picker:
 #   label   shown in the list
 #   key     one character; press it in the picker to launch this entry
@@ -166,6 +245,7 @@ pub fn default_toml() -> &'static str {
 #   needs   optional list of programs; the row hides unless one is installed
 
 display = 9
+border = "curved"
 
 [[entries]]
 label = "rstl"
@@ -325,6 +405,7 @@ mod tests {
     fn parses_default_config() {
         let menu = parse(default_toml()).unwrap();
         assert_eq!(menu.display, 9);
+        assert_eq!(menu.border, BorderStyle::Curved);
         let entries = &menu.entries;
         assert_eq!(entries.len(), 10);
         // the rstl row comes first, so it is on screen without scrolling
@@ -341,6 +422,49 @@ mod tests {
         let src = default_toml().replacen("display = 9", "display = 4", 1);
         let menu = parse(&src).unwrap();
         assert_eq!(menu.display, 4);
+    }
+
+    #[test]
+    fn parses_border_styles() {
+        for (name, style, ratl_name) in [
+            ("square", BorderStyle::Square, "plain"),
+            ("plain", BorderStyle::Square, "plain"),
+            ("curved", BorderStyle::Curved, "rounded"),
+            ("rounded", BorderStyle::Curved, "rounded"),
+            ("double", BorderStyle::Double, "double"),
+            ("thick", BorderStyle::Thick, "thick"),
+            ("dashed", BorderStyle::Dashed, "dashed"),
+            ("curved_dashed", BorderStyle::CurvedDashed, "curved_dashed"),
+            ("triple", BorderStyle::Triple, "triple"),
+            ("quadruple", BorderStyle::Quadruple, "quadruple"),
+            ("heavy_dashed", BorderStyle::HeavyDashed, "heavy_dashed"),
+            ("heavy_triple", BorderStyle::HeavyTriple, "heavy_triple"),
+            (
+                "heavy_quadruple",
+                BorderStyle::HeavyQuadruple,
+                "heavy_quadruple",
+            ),
+            ("none", BorderStyle::None, "none"),
+        ] {
+            let src =
+                default_toml().replacen("border = \"curved\"", &format!("border = \"{name}\""), 1);
+            let menu = parse(&src).unwrap();
+            assert_eq!(menu.border, style, "{name}");
+            assert_eq!(menu.border.ratl_name(), ratl_name, "{name}");
+        }
+    }
+
+    #[test]
+    fn rejects_unknown_border() {
+        let src = default_toml().replacen("border = \"curved\"", "border = \"wobble\"", 1);
+        assert!(parse(&src).unwrap_err().contains("unknown border style"));
+    }
+
+    #[test]
+    fn border_defaults_when_omitted() {
+        let src = default_toml().replacen("border = \"curved\"\n", "", 1);
+        let menu = parse(&src).unwrap();
+        assert_eq!(menu.border, BorderStyle::Curved);
     }
 
     #[test]

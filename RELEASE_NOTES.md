@@ -1,5 +1,17 @@
 # Releases
 
+`$ rstl-pick v2.7.0`
+
+this release moves the picker hints outside the box, keeps the first match selected while filtering, and adds configurable border styles.
+
+features:
+- picker hints render on the terminal's bottom row outside the `pick` card through ratl's top-level footer support
+- new top-level `border` config option: `square`/`plain`, `curved`/`rounded`, `double`, `thick`, `dashed`, `curved_dashed`, `triple`, `quadruple`, `heavy_dashed`, `heavy_triple`, `heavy_quadruple`, `left`, or `none` (default `curved`)
+- typing or deleting in the search box always selects the first visible match, even when the filtered order does not change
+- fallbacks keep older `ratl` releases working with earlier border styles and inline hints
+
+https://github.com/arozoid/rstl-pick/compare/v2.6.0...v2.7.0
+
 `$ rstl-pick v2.6.0`
 
 this release restores the pre-ratl picker feel: plain search box, focused input, highlighted list, spacing above the hints, and config-key shortcuts.
